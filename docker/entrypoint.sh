@@ -60,8 +60,6 @@ FWD_PID=$!
 # merge the pref at every start: the profile is a volume, so the seeded Preferences in the image is not what persists
 node /app/merge-preferences.mjs || true
 
-node /app/write-chrome-policy.mjs
-
 # Singleton cleanup is safe here: this loop only runs while Chrome is down
 (
   while :; do
