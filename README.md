@@ -11,7 +11,7 @@ watcher, userscript registry, autoclose settings):
 | Port | App | Reach |
 | --- | --- | --- |
 | 6080 | Viewer UI: noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode` | The only port published through the gateway (behind oauth2-proxy) |
-| 6082 | Control API: `/bb/userscripts`, `/bb/autoclose` | Cluster-internal only, like CDP (9222). Exposed on the Service but deliberately has no HTTPRoute |
+| 6082 | Control API: `/bb/userscripts`, `/bb/autoclose`, `/bb/passkey` | Cluster-internal only, like CDP (9222). Exposed on the Service but deliberately has no HTTPRoute |
 | 9222 | CDP forward to Chrome's own debugging port (9223) | Cluster-internal only |
 
 The control API has no authentication of its own; it relies on only
@@ -69,6 +69,33 @@ Userscript semantics follow the usual userscript rules:
   whatever an already-executed copy changed in a loaded page stays
   until that page reloads.
 
+### Passkey (6082)
+
+A CDP virtual authenticator can be installed in every tab so that
+WebAuthn ceremonies complete without a physical key. Private keys stay
+in AWS; the box fetches them when a tab is set up and holds them in
+memory only. The state file stores references and signature counters,
+never key material.
+
+- `GET /bb/passkey` — `{"enabled", "isUserVerified", "credentials":
+  [{"rpId", "credentialId", "secretRef", "userHandle"?, "signCount"}]}`.
+- `PUT /bb/passkey` — replace the whole configuration; the response is
+  the same view as the GET. `secretRef` is an SSM Parameter Store name
+  or ARN (read with decryption), or a Secrets Manager ARN. The stored
+  value is either the PKCS8 private key (base64) or a passkey JSON
+  array in the auto-erp format (`[{id, privateKey, rpId, userHandle}]`,
+  base64url). `credentialId` and `userHandle` are base64url. A
+  credential's `signCount` is carried over when the same
+  `credentialId` is configured again.
+- `DELETE /bb/passkey` — remove the authenticator from every tab and
+  forget the configuration. Returns 204.
+
+The authenticator is created per tab session and rebuilt when a tab is
+reconnected. Signature counters are read back from live sessions and
+persisted, so a reconnect does not roll a counter back. The box needs
+AWS credentials in its process environment (the SDK default chain) to
+fetch keys.
+
 ### Autoclose (6082)
 
 - `GET /bb/autoclose` — `{"idleMinutes", "paused", "pausedUntil",
@@ -101,7 +128,8 @@ silently resume closing.
 
 ## State
 
-The userscript registry and the autoclose settings persist in
+The userscript registry, the autoclose settings and the passkey
+configuration persist in
 `/data/profile/bb-state.json` on the profile volume (override the path
 with the `BB_STATE_FILE` environment variable). Writes are atomic
 (temp file + rename).

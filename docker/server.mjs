@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { initEventWatcher } from "./events.mjs";
+import { initPasskey } from "./passkey.mjs";
 
 const WEB_ROOT = "/usr/share/novnc";
 const HTTP_HOST = process.env.NOVNC_BIND || "127.0.0.1";
@@ -142,12 +143,14 @@ const state = {
   scripts: [],
   autoclose: { idleMinutes: 360, paused: false, pausedUntil: 0, tabs: {} },
   subscriptions: [],
+  passkey: null,
 };
 try {
   const saved = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
   if (Array.isArray(saved.scripts)) state.scripts = saved.scripts;
   if (saved.autoclose) Object.assign(state.autoclose, saved.autoclose);
   if (Array.isArray(saved.subscriptions)) state.subscriptions = saved.subscriptions;
+  if (saved.passkey) state.passkey = saved.passkey;
   log(`state loaded: ${state.scripts.length} userscript(s)`);
 } catch {}
 if (!state.autoclose.tabs || typeof state.autoclose.tabs !== "object")
@@ -448,6 +451,8 @@ class CDP {
 
 const targets = new Map();
 
+const passkey = initPasskey({ state, saveState, control, log, targets });
+
 async function applyEmulation(t, on) {
   if (t.applied === on) return;
   // setTouchEmulationEnabled alone does not translate input; setEmitTouchEventsForMouse
@@ -517,10 +522,12 @@ async function watchTarget(tgt) {
     }
   };
   ws.addEventListener("close", () => {
+    passkey.forgetTarget(t);
     if (targets.get(tgt.id) === t) targets.delete(tgt.id);
   });
   await t.cdp.send("Page.enable");
   await applyScriptsToTarget(t);
+  await passkey.applyToTarget(t);
   await applyEmulation(t, mode === "touch");
 }
 
