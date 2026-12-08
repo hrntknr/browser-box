@@ -426,7 +426,7 @@ class CDP {
         if (m.error) p.rej(new Error(m.method + ": " + JSON.stringify(m.error)));
         else p.res(m.result);
       } else if (m.method && this.onEvent) {
-        this.onEvent(m.method);
+        this.onEvent(m.method, m.params);
       }
     });
   }
@@ -449,7 +449,7 @@ class CDP {
 
 const targets = new Map();
 
-initPasskey({ control, log });
+const passkey = initPasskey({ control, log, targets });
 
 async function applyEmulation(t, on) {
   if (t.applied === on) return;
@@ -513,17 +513,20 @@ async function watchTarget(tgt) {
   });
   t.cdp = new CDP(ws);
   // emulation does not reliably survive a navigation; re-apply on each one
-  t.cdp.onEvent = method => {
+  t.cdp.onEvent = (method, params) => {
     if (method === "Page.frameNavigated") {
       t.applied = null;
       applyEmulation(t, mode === "touch").catch(() => {});
     }
+    passkey.onEvent(t, method, params);
   };
   ws.addEventListener("close", () => {
+    passkey.forgetTarget(t);
     if (targets.get(tgt.id) === t) targets.delete(tgt.id);
   });
   await t.cdp.send("Page.enable");
   await applyScriptsToTarget(t);
+  await passkey.applyToTarget(t);
   await applyEmulation(t, mode === "touch");
 }
 
