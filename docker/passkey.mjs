@@ -1,180 +1,33 @@
-// CDP virtual authenticator backed by a credential store. A session is
-// started by PUT /bb/passkey with a store descriptor ({type, ref, auth});
-// the box fetches the credentials from the store, installs them in every
-// tab and writes signature counters back through the store. Keys and
-// store auth live in memory only: nothing is written to the state file,
-// so a restart drops the session and the caller is expected to PUT again.
+// Checkout/release passkey API. A virtual authenticator only serves
+// the CDP session that created it, so the box cannot hold one on a
+// driver's behalf: instead a driving client checks a credential out of
+// a store, installs it in an authenticator on its own session, and
+// releases the lease with the final signature counter, which is
+// written back through the store. Keys and store auth live in memory
+// only: nothing is written to the state file.
 
+import { randomUUID } from "node:crypto";
 import { createStore } from "./stores/registry.mjs";
 
-const toB64 = (s) => Buffer.from(s, "base64url").toString("base64");
+const LEASE_TTL_MS = 15 * 60 * 1000;
 
-const AUTH_ERROR = /ExpiredToken|InvalidClientTokenId|AuthFailure|UnrecognizedClient/;
+export function initPasskey({ control, log }) {
+  const leases = new Map();
 
-export function initPasskey({ control, log, targets }) {
-  let session = null;
-  const sessions = new Map();
-  const signCounts = new Map();
-  const persisted = new Map();
-  let gen = 0;
-
-  function view() {
-    if (!session) return { active: false, credentials: [] };
+  function leaseView(lease) {
     return {
-      active: true,
-      store: session.store.meta,
-      isUserVerified: session.isUserVerified,
-      credentials: session.credentials.map((cred) => ({
-        rpId: cred.rpId,
-        credentialId: cred.credentialId,
-        ...(cred.userHandle ? { userHandle: cred.userHandle } : {}),
-        signCount:
-          signCounts.get(toB64(cred.credentialId)) ??
-          persisted.get(cred.credentialId) ??
-          cred.signCount ??
-          0,
-      })),
-      ...(session.storeError ? { storeError: session.storeError } : {}),
-      ...(session.authExpired ? { authExpired: true } : {}),
+      leaseId: lease.id,
+      store: lease.holder.store.meta,
+      rpId: lease.credential.rpId,
+      credentialId: lease.credential.credentialId,
+      signCount: lease.credential.signCount,
+      checkedOutAt: new Date(lease.createdAt).toISOString(),
+      expiresAt: new Date(lease.expiresAt).toISOString(),
+      expired: Date.now() > lease.expiresAt,
     };
   }
 
-  async function refreshSignCounts() {
-    for (const [t, s] of sessions) {
-      let credentials;
-      try {
-        ({ credentials } = await t.cdp.send("WebAuthn.getCredentials", {
-          authenticatorId: s.authenticatorId,
-        }));
-      } catch {
-        continue;
-      }
-      for (const got of credentials || []) {
-        if (typeof got.signCount === "number")
-          signCounts.set(got.credentialId, got.signCount);
-      }
-    }
-  }
-
-  async function syncCounters() {
-    if (!session) return;
-    await refreshSignCounts();
-    for (const cred of session.credentials) {
-      const live = signCounts.get(toB64(cred.credentialId));
-      const base = Math.max(persisted.get(cred.credentialId) ?? 0, cred.signCount ?? 0);
-      if (typeof live !== "number" || live <= base) continue;
-      try {
-        await session.store.setSignCount(cred.credentialId, live);
-        persisted.set(cred.credentialId, live);
-        session.storeError = null;
-        session.authExpired = false;
-      } catch (e) {
-        session.storeError = e.message;
-        session.authExpired =
-          AUTH_ERROR.test(e.name || "") || AUTH_ERROR.test(e.message || "");
-        log("passkey: signCount sync failed:", e.message);
-      }
-    }
-  }
-
-  async function removeFromTarget(t) {
-    const s = sessions.get(t);
-    if (!s) return;
-    sessions.delete(t);
-    try {
-      await t.cdp.send("WebAuthn.removeVirtualAuthenticator", {
-        authenticatorId: s.authenticatorId,
-      });
-    } catch {}
-  }
-
-  async function applyToTarget(t) {
-    try {
-      if (!session) {
-        await removeFromTarget(t);
-        return;
-      }
-      const s = sessions.get(t);
-      if (s && s.gen === gen) return;
-      if (s) {
-        await refreshSignCounts();
-        await removeFromTarget(t);
-      }
-      if (!t.cdp) return;
-      await t.cdp.send("WebAuthn.enable");
-      const { authenticatorId } = await t.cdp.send(
-        "WebAuthn.addVirtualAuthenticator",
-        {
-          options: {
-            protocol: "ctap2",
-            transport: "internal",
-            hasResidentKey: true,
-            hasUserVerification: true,
-            isUserVerified: session.isUserVerified,
-            automaticPresenceSimulation: true,
-          },
-        },
-      );
-      try {
-        for (const cred of session.credentials) {
-          await t.cdp.send("WebAuthn.addCredential", {
-            authenticatorId,
-            credential: {
-              credentialId: toB64(cred.credentialId),
-              isResidentCredential: true,
-              privateKey: toB64(cred.privateKey),
-              rpId: cred.rpId,
-              ...(cred.userHandle
-                ? { userHandle: toB64(cred.userHandle) }
-                : {}),
-              signCount: Math.max(
-                cred.signCount || 0,
-                persisted.get(cred.credentialId) || 0,
-                signCounts.get(toB64(cred.credentialId)) || 0,
-              ),
-            },
-          });
-        }
-      } catch (e) {
-        try {
-          await t.cdp.send("WebAuthn.removeVirtualAuthenticator", {
-            authenticatorId,
-          });
-        } catch {}
-        throw e;
-      }
-      sessions.set(t, { authenticatorId, gen });
-      log("passkey: virtual authenticator applied to a target");
-    } catch (e) {
-      log("passkey apply failed:", e.message);
-    }
-  }
-
-  async function reapplyAll() {
-    for (const t of targets.values()) {
-      await removeFromTarget(t);
-      await applyToTarget(t);
-    }
-  }
-
-  async function endSession() {
-    if (!session) return;
-    await syncCounters().catch(() => {});
-    const old = session;
-    session = null;
-    gen++;
-    for (const t of targets.values()) await removeFromTarget(t);
-    signCounts.clear();
-    persisted.clear();
-    old.store.dispose?.();
-  }
-
-  control.get("/bb/passkey", async (c) => {
-    await refreshSignCounts();
-    return c.json(view());
-  });
-
-  control.put("/bb/passkey", async (c) => {
+  control.post("/bb/passkey/checkout", async (c) => {
     let body;
     try {
       body = await c.req.json();
@@ -200,39 +53,68 @@ export function initPasskey({ control, log, targets }) {
       store.dispose?.();
       return c.json({ error: "store returned no credentials" }, 400);
     }
-    await endSession();
-    session = {
-      store,
-      credentials: data.credentials,
-      isUserVerified: body.isUserVerified !== false,
-      storeError: null,
-      authExpired: false,
-    };
-    for (const cred of data.credentials)
-      persisted.set(cred.credentialId, cred.signCount || 0);
-    gen++;
-    log(
-      "passkey session started:",
-      store.type,
-      data.credentials.length,
-      "credential(s)",
-    );
-    await reapplyAll();
-    return c.json(view());
+    const now = Date.now();
+    const holder = { store, refs: data.credentials.length };
+    const payload = data.credentials.map((credential) => {
+      const lease = {
+        id: randomUUID(),
+        holder,
+        credential,
+        createdAt: now,
+        expiresAt: now + LEASE_TTL_MS,
+      };
+      leases.set(lease.id, lease);
+      return {
+        leaseId: lease.id,
+        credential: {
+          id: credential.credentialId,
+          credentialId: credential.credentialId,
+          privateKey: credential.privateKey,
+          rpId: credential.rpId,
+          ...(credential.userHandle
+            ? { userHandle: credential.userHandle }
+            : {}),
+          signCount: credential.signCount,
+        },
+        expiresAt: new Date(lease.expiresAt).toISOString(),
+      };
+    });
+    log("passkey checkout:", store.type, payload.length, "lease(s)");
+    if (payload.length === 1) return c.json(payload[0], 201);
+    return c.json({ leases: payload }, 201);
   });
 
-  control.delete("/bb/passkey", async (c) => {
-    await endSession();
-    log("passkey session removed");
+  control.post("/bb/passkey/checkout/:leaseId/release", async (c) => {
+    const lease = leases.get(c.req.param("leaseId"));
+    if (!lease) return c.json({ error: "unknown lease" }, 404);
+    let body = {};
+    try {
+      body = await c.req.json();
+    } catch {}
+    if (body && body.signCount !== undefined) {
+      if (typeof body.signCount !== "number" || body.signCount < 0)
+        return c.json({ error: "signCount must be a non-negative number" }, 400);
+      if (body.signCount > lease.credential.signCount) {
+        try {
+          await lease.holder.store.setSignCount(
+            lease.credential.credentialId,
+            body.signCount,
+          );
+        } catch (e) {
+          return c.json(
+            { error: `store setSignCount failed: ${e.message}` },
+            502,
+          );
+        }
+      }
+    }
+    leases.delete(lease.id);
+    if (--lease.holder.refs <= 0) lease.holder.store.dispose?.();
+    log("passkey release:", lease.id);
     return c.body(null, 204);
   });
 
-  setInterval(() => {
-    syncCounters().catch(() => {});
-  }, 10000);
-
-  return {
-    applyToTarget,
-    forgetTarget: (t) => sessions.delete(t),
-  };
+  control.get("/bb/passkey", (c) =>
+    c.json({ leases: [...leases.values()].map(leaseView) }),
+  );
 }
