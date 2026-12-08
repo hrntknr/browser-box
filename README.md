@@ -72,31 +72,46 @@ Userscript semantics follow the usual userscript rules:
 ### Passkey (6082)
 
 A CDP virtual authenticator can be installed in every tab so that
-WebAuthn ceremonies complete without a physical key. The caller pushes
-the credentials in through the control API; the box holds them in
-memory only and never writes them to the state file. Restarting the
-server drops the authenticator, and the caller is expected to PUT the
-configuration again.
+WebAuthn ceremonies complete without a physical key. Credentials are
+not pushed in directly; the caller names a credential store and the
+box fetches the credentials from it. Keys and store auth live in
+memory only and are never written to the state file. Restarting the
+server drops the session, and the caller is expected to PUT again.
 
-- `PUT /bb/passkey` — replace the whole configuration; the response is
-  the same view as the GET. The body is
-  `{"enabled", "isUserVerified", "credentials": [{"rpId",
-  "credentialId", "privateKey", "userHandle"?, "signCount"?}]}`.
-  `privateKey` is the PKCS8 key; `credentialId`, `privateKey` and
-  `userHandle` are base64url. `id` is accepted in place of
-  `credentialId`, so credentials in the auto-erp format
-  (`[{id, privateKey, rpId, userHandle}]`) can be sent as-is.
-- `GET /bb/passkey` — the configuration as metadata only, never key
-  material: `{"enabled", "isUserVerified", "credentials": [{"rpId",
-  "credentialId", "userHandle"?, "signCount"}]}`. `signCount` is read
-  back from the live authenticators, so the caller can persist it
-  elsewhere.
-- `DELETE /bb/passkey` — remove the authenticator from every tab and
-  forget the configuration. Returns 204.
+- `PUT /bb/passkey` — start a session from a store descriptor; the
+  response is the same view as the GET. The body is
+  `{"store": {"type", "ref", "auth"?}, "isUserVerified"?}`
+  (`isUserVerified` defaults to true). Two store types exist:
+  - `ssm`: `ref` is `{"parameter", "region"}` and `auth` is a set of
+    temporary AWS credentials (`{"accessKeyId", "secretAccessKey",
+    "sessionToken"}`), passed explicitly to the SSM client; no
+    ambient AWS credentials of the box are used. The parameter value
+    is the credential JSON (a single credential, an array, or
+    `{"credentials": [...]}`).
+  - `inline`: `ref` is the credential JSON itself, in the same
+    shapes; no `auth`.
 
-The authenticator is created per tab session and rebuilt when a tab is
-reconnected. Signature counters are read back from live sessions while
-the server runs, so a reconnect does not roll a counter back.
+  Credentials are in the auto-erp format: `{"rpId", "credentialId",
+  "privateKey", "userHandle"?, "signCount"?}` with `id` accepted in
+  place of `credentialId`; `credentialId`, `privateKey` and
+  `userHandle` are base64url and `privateKey` is the PKCS8 key.
+  Adding a store type is a matter of adding one module under
+  `docker/stores/`.
+- `GET /bb/passkey` — the session as metadata only, never key
+  material or store auth: `{"active", "store": {"type", ...},
+  "isUserVerified", "credentials": [{"rpId", "credentialId",
+  "userHandle"?, "signCount"}]}`. `signCount` is read back from the
+  live authenticators. When a counter write-back has failed, the view
+  carries `storeError` (and `authExpired` when the store auth has
+  expired).
+- `DELETE /bb/passkey` — sync the final counters to the store,
+  remove the authenticator from every tab and forget the session,
+  including the store auth. Returns 204.
+
+The authenticator is created per tab session and rebuilt when a tab
+is reconnected. While a session is active, signature counters are
+read back from the live sessions and written through to the store
+whenever they advance, so a reconnect does not roll a counter back.
 
 ### Autoclose (6082)
 

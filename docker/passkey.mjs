@@ -1,31 +1,41 @@
-// CDP virtual authenticator holding passkey credentials supplied by the
-// caller through the control API. Keys live in memory only: nothing about
-// the configuration is written to the state file, so a restart drops the
-// authenticator and the caller is expected to PUT it again.
+// CDP virtual authenticator backed by a credential store. A session is
+// started by PUT /bb/passkey with a store descriptor ({type, ref, auth});
+// the box fetches the credentials from the store, installs them in every
+// tab and writes signature counters back through the store. Keys and
+// store auth live in memory only: nothing is written to the state file,
+// so a restart drops the session and the caller is expected to PUT again.
+
+import { createStore } from "./stores/registry.mjs";
 
 const toB64 = (s) => Buffer.from(s, "base64url").toString("base64");
 
+const AUTH_ERROR = /ExpiredToken|InvalidClientTokenId|AuthFailure|UnrecognizedClient/;
+
 export function initPasskey({ control, log, targets }) {
-  let current = null;
+  let session = null;
   const sessions = new Map();
   const signCounts = new Map();
+  const persisted = new Map();
   let gen = 0;
 
-  const active = () => (current && current.enabled ? current : null);
-
   function view() {
-    if (!current)
-      return { enabled: false, isUserVerified: true, credentials: [] };
+    if (!session) return { active: false, credentials: [] };
     return {
-      enabled: !!current.enabled,
-      isUserVerified: current.isUserVerified !== false,
-      credentials: current.credentials.map((cred) => ({
+      active: true,
+      store: session.store.meta,
+      isUserVerified: session.isUserVerified,
+      credentials: session.credentials.map((cred) => ({
         rpId: cred.rpId,
         credentialId: cred.credentialId,
         ...(cred.userHandle ? { userHandle: cred.userHandle } : {}),
         signCount:
-          signCounts.get(toB64(cred.credentialId)) ?? cred.signCount ?? 0,
+          signCounts.get(toB64(cred.credentialId)) ??
+          persisted.get(cred.credentialId) ??
+          cred.signCount ??
+          0,
       })),
+      ...(session.storeError ? { storeError: session.storeError } : {}),
+      ...(session.authExpired ? { authExpired: true } : {}),
     };
   }
 
@@ -46,6 +56,27 @@ export function initPasskey({ control, log, targets }) {
     }
   }
 
+  async function syncCounters() {
+    if (!session) return;
+    await refreshSignCounts();
+    for (const cred of session.credentials) {
+      const live = signCounts.get(toB64(cred.credentialId));
+      const base = Math.max(persisted.get(cred.credentialId) ?? 0, cred.signCount ?? 0);
+      if (typeof live !== "number" || live <= base) continue;
+      try {
+        await session.store.setSignCount(cred.credentialId, live);
+        persisted.set(cred.credentialId, live);
+        session.storeError = null;
+        session.authExpired = false;
+      } catch (e) {
+        session.storeError = e.message;
+        session.authExpired =
+          AUTH_ERROR.test(e.name || "") || AUTH_ERROR.test(e.message || "");
+        log("passkey: signCount sync failed:", e.message);
+      }
+    }
+  }
+
   async function removeFromTarget(t) {
     const s = sessions.get(t);
     if (!s) return;
@@ -59,8 +90,7 @@ export function initPasskey({ control, log, targets }) {
 
   async function applyToTarget(t) {
     try {
-      const p = active();
-      if (!p) {
+      if (!session) {
         await removeFromTarget(t);
         return;
       }
@@ -80,13 +110,13 @@ export function initPasskey({ control, log, targets }) {
             transport: "internal",
             hasResidentKey: true,
             hasUserVerification: true,
-            isUserVerified: p.isUserVerified !== false,
+            isUserVerified: session.isUserVerified,
             automaticPresenceSimulation: true,
           },
         },
       );
       try {
-        for (const cred of p.credentials) {
+        for (const cred of session.credentials) {
           await t.cdp.send("WebAuthn.addCredential", {
             authenticatorId,
             credential: {
@@ -99,6 +129,7 @@ export function initPasskey({ control, log, targets }) {
                 : {}),
               signCount: Math.max(
                 cred.signCount || 0,
+                persisted.get(cred.credentialId) || 0,
                 signCounts.get(toB64(cred.credentialId)) || 0,
               ),
             },
@@ -126,6 +157,18 @@ export function initPasskey({ control, log, targets }) {
     }
   }
 
+  async function endSession() {
+    if (!session) return;
+    await syncCounters().catch(() => {});
+    const old = session;
+    session = null;
+    gen++;
+    for (const t of targets.values()) await removeFromTarget(t);
+    signCounts.clear();
+    persisted.clear();
+    old.store.dispose?.();
+  }
+
   control.get("/bb/passkey", async (c) => {
     await refreshSignCounts();
     return c.json(view());
@@ -140,60 +183,52 @@ export function initPasskey({ control, log, targets }) {
     }
     if (!body || typeof body !== "object" || Array.isArray(body))
       return c.json({ error: "JSON object body required" }, 400);
-    if (body.credentials !== undefined && !Array.isArray(body.credentials))
-      return c.json({ error: "credentials must be an array" }, 400);
-    const credentials = [];
-    for (const cred of body.credentials ?? []) {
-      const credentialId = cred?.credentialId ?? cred?.id;
-      if (
-        !cred ||
-        typeof cred.rpId !== "string" || !cred.rpId ||
-        typeof credentialId !== "string" || !credentialId ||
-        typeof cred.privateKey !== "string" || !cred.privateKey
-      )
-        return c.json(
-          { error: "each credential needs rpId, credentialId and privateKey" },
-          400,
-        );
-      if (
-        cred.signCount !== undefined &&
-        (typeof cred.signCount !== "number" || cred.signCount < 0)
-      )
-        return c.json({ error: "signCount must be a non-negative number" }, 400);
-      credentials.push({
-        rpId: cred.rpId,
-        credentialId,
-        privateKey: cred.privateKey,
-        ...(typeof cred.userHandle === "string" && cred.userHandle
-          ? { userHandle: cred.userHandle }
-          : {}),
-        signCount: cred.signCount || 0,
-      });
+    let store;
+    try {
+      store = createStore(body.store);
+    } catch (e) {
+      return c.json({ error: e.message }, 400);
     }
-    current = {
-      enabled: body.enabled === true,
+    let data;
+    try {
+      data = await store.get();
+    } catch (e) {
+      store.dispose?.();
+      return c.json({ error: `store get failed: ${e.message}` }, 502);
+    }
+    if (!data.credentials.length) {
+      store.dispose?.();
+      return c.json({ error: "store returned no credentials" }, 400);
+    }
+    await endSession();
+    session = {
+      store,
+      credentials: data.credentials,
       isUserVerified: body.isUserVerified !== false,
-      credentials,
+      storeError: null,
+      authExpired: false,
     };
+    for (const cred of data.credentials)
+      persisted.set(cred.credentialId, cred.signCount || 0);
     gen++;
-    log("passkey config updated:", credentials.length, "credential(s)");
+    log(
+      "passkey session started:",
+      store.type,
+      data.credentials.length,
+      "credential(s)",
+    );
     await reapplyAll();
     return c.json(view());
   });
 
   control.delete("/bb/passkey", async (c) => {
-    current = null;
-    gen++;
-    signCounts.clear();
-    for (const t of targets.values()) await removeFromTarget(t);
-    log("passkey config removed");
+    await endSession();
+    log("passkey session removed");
     return c.body(null, 204);
   });
 
-  // Counters are read back while sessions are alive so a target reconnect
-  // does not roll one back; they are kept in memory only.
   setInterval(() => {
-    refreshSignCounts().catch(() => {});
+    syncCounters().catch(() => {});
   }, 10000);
 
   return {
