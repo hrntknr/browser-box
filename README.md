@@ -71,17 +71,25 @@ Userscript semantics follow the usual userscript rules:
 
 ### Passkey (6082)
 
-A CDP virtual authenticator can be installed in every tab so that
-WebAuthn ceremonies complete without a physical key. Credentials are
-not pushed in directly; the caller names a credential store and the
-box fetches the credentials from it. Keys and store auth live in
-memory only and are never written to the state file. Restarting the
-server drops the session, and the caller is expected to PUT again.
+A CDP virtual authenticator only serves the session that created it,
+so the box cannot hold one on a driving client's behalf. Instead the
+box lends credentials out: a driver checks a credential out of a
+store, installs it in an authenticator on its own CDP session, and
+releases the lease with the final signature counter, which the box
+writes back through the store. Keys and store auth live in memory
+only and are never written to the state file.
 
-- `PUT /bb/passkey` — start a session from a store descriptor; the
-  response is the same view as the GET. The body is
-  `{"store": {"type", "ref", "auth"?}, "isUserVerified"?}`
-  (`isUserVerified` defaults to true). Two store types exist:
+- `POST /bb/passkey/checkout` — check credentials out of a store.
+  The body is `{"store": {"type", "ref", "auth"?}}`. The response is
+  201 with `{"leaseId", "credential", "expiresAt"}` (or `{"leases":
+  [...]}` with one entry per credential when the store holds
+  several). `credential` is the auto-erp format — `{"id",
+  "credentialId", "privateKey", "rpId", "userHandle"?, "signCount"}`
+  with base64url values and the PKCS8 key — and is the only response
+  that carries key material; the control API is cluster-internal, and
+  the keys are never logged. A lease expires after 15 minutes;
+  expiry is informational (visible in the GET) and a release is
+  still accepted afterwards. Two store types exist:
   - `ssm`: `ref` is `{"parameter", "region"}` and `auth` is a set of
     temporary AWS credentials (`{"accessKeyId", "secretAccessKey",
     "sessionToken"}`), passed explicitly to the SSM client; no
@@ -91,27 +99,18 @@ server drops the session, and the caller is expected to PUT again.
   - `inline`: `ref` is the credential JSON itself, in the same
     shapes; no `auth`.
 
-  Credentials are in the auto-erp format: `{"rpId", "credentialId",
-  "privateKey", "userHandle"?, "signCount"?}` with `id` accepted in
-  place of `credentialId`; `credentialId`, `privateKey` and
-  `userHandle` are base64url and `privateKey` is the PKCS8 key.
-  Adding a store type is a matter of adding one module under
+  Store inputs accept `id` in place of `credentialId`. Adding a
+  store type is a matter of adding one module under
   `docker/stores/`.
-- `GET /bb/passkey` — the session as metadata only, never key
-  material or store auth: `{"active", "store": {"type", ...},
-  "isUserVerified", "credentials": [{"rpId", "credentialId",
-  "userHandle"?, "signCount"}]}`. `signCount` is read back from the
-  live authenticators. When a counter write-back has failed, the view
-  carries `storeError` (and `authExpired` when the store auth has
-  expired).
-- `DELETE /bb/passkey` — sync the final counters to the store,
-  remove the authenticator from every tab and forget the session,
-  including the store auth. Returns 204.
-
-The authenticator is created per tab session and rebuilt when a tab
-is reconnected. While a session is active, signature counters are
-read back from the live sessions and written through to the store
-whenever they advance, so a reconnect does not roll a counter back.
+- `POST /bb/passkey/checkout/:leaseId/release` — close a lease. The
+  body is `{"signCount": n}`: when `n` is ahead of the checked-out
+  counter it is written back through the store first. Returns 204,
+  or 404 when the lease is unknown. The body may omit `signCount`
+  to close the lease without a write-back.
+- `GET /bb/passkey` — the open leases as metadata only, never key
+  material or store auth: `{"leases": [{"leaseId", "store",
+  "rpId", "credentialId", "signCount", "checkedOutAt", "expiresAt",
+  "expired"}]}`. `signCount` is the value at checkout time.
 
 ### Autoclose (6082)
 

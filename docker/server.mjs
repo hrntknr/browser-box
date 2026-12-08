@@ -449,7 +449,7 @@ class CDP {
 
 const targets = new Map();
 
-const passkey = initPasskey({ control, log, targets });
+initPasskey({ control, log });
 
 async function applyEmulation(t, on) {
   if (t.applied === on) return;
@@ -520,12 +520,10 @@ async function watchTarget(tgt) {
     }
   };
   ws.addEventListener("close", () => {
-    passkey.forgetTarget(t);
     if (targets.get(tgt.id) === t) targets.delete(tgt.id);
   });
   await t.cdp.send("Page.enable");
   await applyScriptsToTarget(t);
-  await passkey.applyToTarget(t);
   await applyEmulation(t, mode === "touch");
 }
 
