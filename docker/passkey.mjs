@@ -1,11 +1,9 @@
 // Checkout/release passkey API. On checkout the box installs the
 // credential in a virtual authenticator on its own per-target CDP
-// sessions, so pages driven from any other session can use it. The box
-// watches WebAuthn.credentialAsserted events on those sessions and
-// writes the signature counter back through the store as soon as it
-// moves; release (or lease expiry) only removes the authenticator.
-// Keys and store auth live in memory only: nothing is written to the
-// state file.
+// sessions and writes the signature counter back through the store
+// whenever a WebAuthn.credentialAsserted event moves it; release (or
+// lease expiry) only removes the authenticator. Keys and store auth
+// live in memory only.
 
 import { randomUUID } from "node:crypto";
 import { createStore } from "./stores/registry.mjs";
@@ -224,23 +222,6 @@ export function initPasskey({ control, log, targets }) {
   control.post("/bb/passkey/checkout/:leaseId/release", async (c) => {
     const lease = leases.get(c.req.param("leaseId"));
     if (!lease) return c.json({ error: "unknown lease" }, 404);
-    let body = {};
-    try {
-      body = await c.req.json();
-    } catch {}
-    if (body && body.signCount !== undefined) {
-      if (typeof body.signCount !== "number" || body.signCount < 0)
-        return c.json(
-          { error: "signCount must be a non-negative number" },
-          400,
-        );
-      await persistSignCount(lease, body.signCount);
-      if (lease.storeError)
-        return c.json(
-          { error: `store setSignCount failed: ${lease.storeError}` },
-          502,
-        );
-    }
     await endLease(lease);
     return c.body(null, 204);
   });
