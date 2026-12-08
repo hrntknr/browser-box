@@ -10,6 +10,7 @@ function normalizeCredential(cred) {
     throw new Error("each credential needs rpId, credentialId and privateKey");
   if (
     cred.signCount !== undefined &&
+    cred.signCount !== null &&
     (typeof cred.signCount !== "number" || cred.signCount < 0)
   )
     throw new Error("signCount must be a non-negative number");
@@ -20,7 +21,7 @@ function normalizeCredential(cred) {
     ...(typeof cred.userHandle === "string" && cred.userHandle
       ? { userHandle: cred.userHandle }
       : {}),
-    signCount: cred.signCount || 0,
+    signCount: cred.signCount ?? 1,
   };
 }
 
