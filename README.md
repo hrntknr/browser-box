@@ -148,3 +148,13 @@ The userscript registry and the autoclose settings persist in
 `/data/profile/bb-state.json` on the profile volume (override the path
 with the `BB_STATE_FILE` environment variable). Writes are atomic
 (temp file + rename).
+
+## Blocked extensions
+
+Password-manager extensions replace `navigator.credentials` and break
+WebAuthn ceremonies driven over CDP, so the box blocks them with a
+machine-local Chrome policy. `docker/blocked-extensions.json` lists the
+extension ids; at startup the entrypoint renders it into an
+`ExtensionSettings` managed policy under
+`/etc/opt/chrome/policies/managed/`. The policy lives only inside the
+container and does not affect the signed-in Chrome profile anywhere else.

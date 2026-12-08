@@ -33,6 +33,7 @@ RUN cd /app && npm ci --omit=dev --ignore-scripts
 COPY server.mjs /app/server.mjs
 COPY cdp-forward.mjs merge-preferences.mjs close-chrome.mjs events.mjs passkey.mjs /app/
 COPY stores /app/stores
+COPY blocked-extensions.json write-chrome-policy.mjs /app/
 EXPOSE 9222 6080
 
 CMD ["/bin/sh", "/app/entrypoint.sh"]
