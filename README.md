@@ -71,46 +71,44 @@ Userscript semantics follow the usual userscript rules:
 
 ### Passkey (6082)
 
-A CDP virtual authenticator only serves the session that created it,
-so the box cannot hold one on a driving client's behalf. Instead the
-box lends credentials out: a driver checks a credential out of a
-store, installs it in an authenticator on its own CDP session, and
-releases the lease with the final signature counter, which the box
-writes back through the store. Keys and store auth live in memory
+On checkout the box installs the credential in a CDP virtual
+authenticator on its own per-target CDP sessions, so a page driven
+from any other session can use it; the driver never handles key
+material or counters. The box watches `WebAuthn.credentialAsserted`
+events on its sessions and writes the signature counter back through
+the store as soon as it moves. Keys and store auth live in memory
 only and are never written to the state file.
 
-- `POST /bb/passkey/checkout` — check credentials out of a store.
-  The body is `{"store": {"type", "ref", "auth"?}}`. The response is
-  201 with `{"leaseId", "credential", "expiresAt"}` (or `{"leases":
-  [...]}` with one entry per credential when the store holds
-  several). `credential` is the auto-erp format — `{"id",
-  "credentialId", "privateKey", "rpId", "userHandle"?, "signCount"}`
-  with base64url values and the PKCS8 key — and is the only response
-  that carries key material; the control API is cluster-internal, and
-  the keys are never logged. A lease expires after 15 minutes;
-  expiry is informational (visible in the GET) and a release is
-  still accepted afterwards. Two store types exist:
+- `POST /bb/passkey/checkout` — start a lease. The body is
+  `{"store": {"type", "ref", "auth"?}}`. The response is 201 with
+  `{"leaseId", "credential", "expiresAt"}` (or `{"leases": [...]}`
+  with one entry per credential when the store holds several).
+  `credential` is metadata only - `{"id", "credentialId", "rpId",
+  "userHandle"?, "signCount"}`; no response carries key material.
+  A lease expires after 15 minutes; expiry removes the
+  authenticator, as does a release. Two store types exist:
   - `ssm`: `ref` is `{"parameter", "region"}` and `auth` is a set of
     temporary AWS credentials (`{"accessKeyId", "secretAccessKey",
     "sessionToken"}`), passed explicitly to the SSM client; no
     ambient AWS credentials of the box are used. The parameter value
     is the credential JSON (a single credential, an array, or
-    `{"credentials": [...]}`).
+    `{"credentials": [...]}`), in the auto-erp format with base64url
+    values and the PKCS8 key.
   - `inline`: `ref` is the credential JSON itself, in the same
     shapes; no `auth`.
 
   Store inputs accept `id` in place of `credentialId`. Adding a
   store type is a matter of adding one module under
   `docker/stores/`.
-- `POST /bb/passkey/checkout/:leaseId/release` — close a lease. The
-  body is `{"signCount": n}`: when `n` is ahead of the checked-out
-  counter it is written back through the store first. Returns 204,
-  or 404 when the lease is unknown. The body may omit `signCount`
-  to close the lease without a write-back.
+- `POST /bb/passkey/checkout/:leaseId/release` — close a lease and
+  remove its authenticator. Returns 204, or 404 when the lease is
+  unknown. The counter does not depend on the release; the body may
+  still carry `{"signCount": n}` as a final sync.
 - `GET /bb/passkey` — the open leases as metadata only, never key
   material or store auth: `{"leases": [{"leaseId", "store",
-  "rpId", "credentialId", "signCount", "checkedOutAt", "expiresAt",
-  "expired"}]}`. `signCount` is the value at checkout time.
+  "rpId", "credentialId", "signCount", "authenticators",
+  "checkedOutAt", "expiresAt", "expired"}]}`. `signCount` is the
+  latest counter the box has observed.
 
 ### Autoclose (6082)
 
