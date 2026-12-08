@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { initEventWatcher } from "./events.mjs";
+import { initPasskey } from "./passkey.mjs";
 
 const WEB_ROOT = "/usr/share/novnc";
 const HTTP_HOST = process.env.NOVNC_BIND || "127.0.0.1";
@@ -448,6 +449,8 @@ class CDP {
 
 const targets = new Map();
 
+const passkey = initPasskey({ control, log, targets });
+
 async function applyEmulation(t, on) {
   if (t.applied === on) return;
   // setTouchEmulationEnabled alone does not translate input; setEmitTouchEventsForMouse
@@ -517,10 +520,12 @@ async function watchTarget(tgt) {
     }
   };
   ws.addEventListener("close", () => {
+    passkey.forgetTarget(t);
     if (targets.get(tgt.id) === t) targets.delete(tgt.id);
   });
   await t.cdp.send("Page.enable");
   await applyScriptsToTarget(t);
+  await passkey.applyToTarget(t);
   await applyEmulation(t, mode === "touch");
 }
 

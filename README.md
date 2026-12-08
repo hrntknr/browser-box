@@ -11,7 +11,7 @@ watcher, userscript registry, autoclose settings):
 | Port | App | Reach |
 | --- | --- | --- |
 | 6080 | Viewer UI: noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode` | The only port published through the gateway (behind oauth2-proxy) |
-| 6082 | Control API: `/bb/userscripts`, `/bb/autoclose` | Cluster-internal only, like CDP (9222). Exposed on the Service but deliberately has no HTTPRoute |
+| 6082 | Control API: `/bb/userscripts`, `/bb/autoclose`, `/bb/passkey` | Cluster-internal only, like CDP (9222). Exposed on the Service but deliberately has no HTTPRoute |
 | 9222 | CDP forward to Chrome's own debugging port (9223) | Cluster-internal only |
 
 The control API has no authentication of its own; it relies on only
@@ -68,6 +68,35 @@ Userscript semantics follow the usual userscript rules:
 - Deleting a script stops it from running on future navigations, but
   whatever an already-executed copy changed in a loaded page stays
   until that page reloads.
+
+### Passkey (6082)
+
+A CDP virtual authenticator can be installed in every tab so that
+WebAuthn ceremonies complete without a physical key. The caller pushes
+the credentials in through the control API; the box holds them in
+memory only and never writes them to the state file. Restarting the
+server drops the authenticator, and the caller is expected to PUT the
+configuration again.
+
+- `PUT /bb/passkey` — replace the whole configuration; the response is
+  the same view as the GET. The body is
+  `{"enabled", "isUserVerified", "credentials": [{"rpId",
+  "credentialId", "privateKey", "userHandle"?, "signCount"?}]}`.
+  `privateKey` is the PKCS8 key; `credentialId`, `privateKey` and
+  `userHandle` are base64url. `id` is accepted in place of
+  `credentialId`, so credentials in the auto-erp format
+  (`[{id, privateKey, rpId, userHandle}]`) can be sent as-is.
+- `GET /bb/passkey` — the configuration as metadata only, never key
+  material: `{"enabled", "isUserVerified", "credentials": [{"rpId",
+  "credentialId", "userHandle"?, "signCount"}]}`. `signCount` is read
+  back from the live authenticators, so the caller can persist it
+  elsewhere.
+- `DELETE /bb/passkey` — remove the authenticator from every tab and
+  forget the configuration. Returns 204.
+
+The authenticator is created per tab session and rebuilt when a tab is
+reconnected. Signature counters are read back from live sessions while
+the server runs, so a reconnect does not roll a counter back.
 
 ### Autoclose (6082)
 
