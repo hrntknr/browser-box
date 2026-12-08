@@ -72,29 +72,31 @@ Userscript semantics follow the usual userscript rules:
 ### Passkey (6082)
 
 A CDP virtual authenticator can be installed in every tab so that
-WebAuthn ceremonies complete without a physical key. Private keys stay
-in AWS; the box fetches them when a tab is set up and holds them in
-memory only. The state file stores references and signature counters,
-never key material.
+WebAuthn ceremonies complete without a physical key. The caller pushes
+the credentials in through the control API; the box holds them in
+memory only and never writes them to the state file. Restarting the
+server drops the authenticator, and the caller is expected to PUT the
+configuration again.
 
-- `GET /bb/passkey` — `{"enabled", "isUserVerified", "credentials":
-  [{"rpId", "credentialId", "secretRef", "userHandle"?, "signCount"}]}`.
 - `PUT /bb/passkey` — replace the whole configuration; the response is
-  the same view as the GET. `secretRef` is an SSM Parameter Store name
-  or ARN (read with decryption), or a Secrets Manager ARN. The stored
-  value is either the PKCS8 private key (base64) or a passkey JSON
-  array in the auto-erp format (`[{id, privateKey, rpId, userHandle}]`,
-  base64url). `credentialId` and `userHandle` are base64url. A
-  credential's `signCount` is carried over when the same
-  `credentialId` is configured again.
+  the same view as the GET. The body is
+  `{"enabled", "isUserVerified", "credentials": [{"rpId",
+  "credentialId", "privateKey", "userHandle"?, "signCount"?}]}`.
+  `privateKey` is the PKCS8 key; `credentialId`, `privateKey` and
+  `userHandle` are base64url. `id` is accepted in place of
+  `credentialId`, so credentials in the auto-erp format
+  (`[{id, privateKey, rpId, userHandle}]`) can be sent as-is.
+- `GET /bb/passkey` — the configuration as metadata only, never key
+  material: `{"enabled", "isUserVerified", "credentials": [{"rpId",
+  "credentialId", "userHandle"?, "signCount"}]}`. `signCount` is read
+  back from the live authenticators, so the caller can persist it
+  elsewhere.
 - `DELETE /bb/passkey` — remove the authenticator from every tab and
   forget the configuration. Returns 204.
 
 The authenticator is created per tab session and rebuilt when a tab is
-reconnected. Signature counters are read back from live sessions and
-persisted, so a reconnect does not roll a counter back. The box needs
-AWS credentials in its process environment (the SDK default chain) to
-fetch keys.
+reconnected. Signature counters are read back from live sessions while
+the server runs, so a reconnect does not roll a counter back.
 
 ### Autoclose (6082)
 
@@ -128,8 +130,7 @@ silently resume closing.
 
 ## State
 
-The userscript registry, the autoclose settings and the passkey
-configuration persist in
+The userscript registry and the autoclose settings persist in
 `/data/profile/bb-state.json` on the profile volume (override the path
 with the `BB_STATE_FILE` environment variable). Writes are atomic
 (temp file + rename).

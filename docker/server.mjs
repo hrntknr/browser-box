@@ -143,14 +143,12 @@ const state = {
   scripts: [],
   autoclose: { idleMinutes: 360, paused: false, pausedUntil: 0, tabs: {} },
   subscriptions: [],
-  passkey: null,
 };
 try {
   const saved = JSON.parse(fs.readFileSync(STATE_FILE, "utf8"));
   if (Array.isArray(saved.scripts)) state.scripts = saved.scripts;
   if (saved.autoclose) Object.assign(state.autoclose, saved.autoclose);
   if (Array.isArray(saved.subscriptions)) state.subscriptions = saved.subscriptions;
-  if (saved.passkey) state.passkey = saved.passkey;
   log(`state loaded: ${state.scripts.length} userscript(s)`);
 } catch {}
 if (!state.autoclose.tabs || typeof state.autoclose.tabs !== "object")
@@ -451,7 +449,7 @@ class CDP {
 
 const targets = new Map();
 
-const passkey = initPasskey({ state, saveState, control, log, targets });
+const passkey = initPasskey({ control, log, targets });
 
 async function applyEmulation(t, on) {
   if (t.applied === on) return;
