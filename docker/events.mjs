@@ -4,6 +4,7 @@
 // control API instead of holding its own CDP connection.
 
 import { createHash } from "node:crypto";
+import { CDP } from "./cdp.mjs";
 
 const EVENT_LOG_MAX = 500;
 const PARAMS_MAX = 2000;
@@ -12,7 +13,6 @@ export function initEventWatcher({ state, saveState, control, log, cdpHttp }) {
   if (!Array.isArray(state.subscriptions)) state.subscriptions = [];
 
   let seq = 0;
-  let msgSeq = 0;
   const eventLog = [];
   const sessions = new Map();
   const targetUrls = new Map();
@@ -109,42 +109,6 @@ export function initEventWatcher({ state, saveState, control, log, cdpHttp }) {
     for (const sid of sessions.keys()) enableDomains(sid).catch(() => {});
   }
 
-  class BrowserCDP {
-    constructor(ws) {
-      this.ws = ws;
-      this.pending = new Map();
-      this.onMessage = null;
-      ws.addEventListener("message", (ev) => {
-        const m = JSON.parse(ev.data);
-        if (m.id && this.pending.has(m.id)) {
-          const p = this.pending.get(m.id);
-          this.pending.delete(m.id);
-          if (m.error) p.rej(new Error(m.method + ": " + JSON.stringify(m.error)));
-          else p.res(m.result);
-        } else if (m.method && this.onMessage) {
-          this.onMessage(m);
-        }
-      });
-    }
-    send(method, params = {}, sessionId) {
-      const id = ++msgSeq;
-      const msg = { id, method, params };
-      if (sessionId) msg.sessionId = sessionId;
-      return new Promise((res, rej) => {
-        const timer = setTimeout(() => {
-          this.pending.delete(id);
-          rej(new Error("timeout waiting for " + method));
-        }, 10000);
-        this.pending.set(id, {
-          res: (v) => { clearTimeout(timer); res(v); },
-          rej: (e) => { clearTimeout(timer); rej(e); },
-          method,
-        });
-        this.ws.send(JSON.stringify(msg));
-      });
-    }
-  }
-
   function onMessage(m) {
     const p = m.params || {};
     if (m.method === "Target.attachedToTarget") {
@@ -203,8 +167,8 @@ export function initEventWatcher({ state, saveState, control, log, cdpHttp }) {
         ws.addEventListener("open", res, { once: true });
         ws.addEventListener("error", rej, { once: true });
       });
-      client = new BrowserCDP(ws);
-      client.onMessage = onMessage;
+      client = new CDP(ws);
+      client.onEvent = onMessage;
       ws.addEventListener("close", () => {
         if (client && client.ws === ws) client = null;
         sessions.clear();

@@ -102,8 +102,7 @@ only and are never written to the state file.
   `docker/stores/`.
 - `POST /bb/passkey/checkout/:leaseId/release` — close a lease and
   remove its authenticator. Returns 204, or 404 when the lease is
-  unknown. The counter does not depend on the release; the body may
-  still carry `{"signCount": n}` as a final sync.
+  unknown. The counter does not depend on the release.
 - `GET /bb/passkey` — the open leases as metadata only, never key
   material or store auth: `{"leases": [{"leaseId", "store",
   "rpId", "credentialId", "signCount", "authenticators",

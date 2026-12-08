@@ -8,6 +8,7 @@ import { serve } from "@hono/node-server";
 import { serveStatic } from "@hono/node-server/serve-static";
 import { initEventWatcher } from "./events.mjs";
 import { initPasskey } from "./passkey.mjs";
+import { CDP } from "./cdp.mjs";
 
 const WEB_ROOT = "/usr/share/novnc";
 const HTTP_HOST = process.env.NOVNC_BIND || "127.0.0.1";
@@ -19,8 +20,6 @@ const CDP_HTTP = "http://127.0.0.1:9223";
 const log = (...a) => console.log("[bb-server]", ...a);
 
 let mode = "cursor";
-
-// ---------- userscript metadata (same rules as the standalone loader) ----------
 
 const MULTI_KEYS = new Set(["match", "include", "exclude", "require", "grant"]);
 
@@ -134,8 +133,6 @@ async function assembleScript(source) {
     addedAt: new Date().toISOString(),
   };
 }
-
-// ---------- persistent state (userscripts + autoclose) ----------
 
 const STATE_FILE = process.env.BB_STATE_FILE || "/data/profile/bb-state.json";
 
@@ -346,7 +343,6 @@ control.delete("/bb/autoclose/tabs/:id", (c) => {
   return c.body(null, 204);
 });
 
-// CDP event subscriptions + event log (see events.mjs)
 initEventWatcher({ state, saveState, control, log, cdpHttp: CDP_HTTP });
 
 // iOS Safari reuses a cached rfb.js module without revalidating; a stale one must not survive a deploy
@@ -410,42 +406,6 @@ server.on("upgrade", (req, socket, head) => {
   up.on("close", down);
   socket.on("close", down);
 });
-
-
-let seq = 0;
-class CDP {
-  constructor(ws) {
-    this.ws = ws;
-    this.pending = new Map();
-    this.onEvent = null;
-    ws.addEventListener("message", ev => {
-      const m = JSON.parse(ev.data);
-      if (m.id && this.pending.has(m.id)) {
-        const p = this.pending.get(m.id);
-        this.pending.delete(m.id);
-        if (m.error) p.rej(new Error(m.method + ": " + JSON.stringify(m.error)));
-        else p.res(m.result);
-      } else if (m.method && this.onEvent) {
-        this.onEvent(m.method, m.params);
-      }
-    });
-  }
-  send(method, params = {}) {
-    const id = ++seq;
-    return new Promise((res, rej) => {
-      const timer = setTimeout(() => {
-        this.pending.delete(id);
-        rej(new Error("timeout waiting for " + method));
-      }, 10000);
-      this.pending.set(id, {
-        res: v => { clearTimeout(timer); res(v); },
-        rej: e => { clearTimeout(timer); rej(e); },
-        method,
-      });
-      this.ws.send(JSON.stringify({ id, method, params }));
-    });
-  }
-}
 
 const targets = new Map();
 
@@ -513,12 +473,12 @@ async function watchTarget(tgt) {
   });
   t.cdp = new CDP(ws);
   // emulation does not reliably survive a navigation; re-apply on each one
-  t.cdp.onEvent = (method, params) => {
-    if (method === "Page.frameNavigated") {
+  t.cdp.onEvent = (m) => {
+    if (m.method === "Page.frameNavigated") {
       t.applied = null;
       applyEmulation(t, mode === "touch").catch(() => {});
     }
-    passkey.onEvent(t, method, params);
+    passkey.onEvent(t, m.method, m.params);
   };
   ws.addEventListener("close", () => {
     passkey.forgetTarget(t);
@@ -564,8 +524,6 @@ async function pollTargets() {
 
 setInterval(() => { pollTargets().catch(() => {}); }, 1500);
 pollTargets().catch(() => {});
-
-// ---------- autoclose: close tabs that have not been in front for a while ----------
 
 const FG_EXPR = "(() => { try { return document.visibilityState === \"visible\" || document.hasFocus(); } catch { return false; } })()";
 

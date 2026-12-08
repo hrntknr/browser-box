@@ -5,7 +5,7 @@ import {
 } from "@aws-sdk/client-ssm";
 import { normalizeCredentials } from "./common.mjs";
 
-export function createSsmStore({ ref, auth }, deps = {}) {
+export function createSsmStore({ ref, auth }) {
   if (!ref || typeof ref.parameter !== "string" || !ref.parameter)
     throw new Error("ssm store needs ref.parameter");
   if (typeof ref.region !== "string" || !ref.region)
@@ -19,16 +19,14 @@ export function createSsmStore({ ref, auth }, deps = {}) {
     throw new Error(
       "ssm store needs auth.accessKeyId, auth.secretAccessKey and auth.sessionToken",
     );
-  const client =
-    deps.client ??
-    new SSMClient({
-      region: ref.region,
-      credentials: {
-        accessKeyId: auth.accessKeyId,
-        secretAccessKey: auth.secretAccessKey,
-        sessionToken: auth.sessionToken,
-      },
-    });
+  const client = new SSMClient({
+    region: ref.region,
+    credentials: {
+      accessKeyId: auth.accessKeyId,
+      secretAccessKey: auth.secretAccessKey,
+      sessionToken: auth.sessionToken,
+    },
+  });
   let paramType = null;
 
   async function readRaw() {
