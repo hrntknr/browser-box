@@ -35,6 +35,18 @@ RUN set -eu; \
     tar -C / -Jxpf /tmp/s6-overlay-arch.tar.xz; \
     rm -f /tmp/s6-overlay-noarch.tar.xz /tmp/s6-overlay-arch.tar.xz
 
+ARG CADDY_VERSION=2.11.9
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) caddy_sha=0e85544340290a16ce4bfb76fe7d65e9de1bf3a6e67f5ccfff30b30d27ea4c73e078077b7bf3e58ae60b6b12e44327705287059c775bca5782e8ee85ea7edd75 ;; \
+      arm64) caddy_sha=9e5e76d7888542924de2c25353ae87c5f77e2a22c5b1198633cae13688922282e05383d142599205c88d8d80eee5e967d291214d7abce4835329a191b20dd6e0 ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/caddy.tar.gz "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_${TARGETARCH:-amd64}.tar.gz"; \
+    echo "$caddy_sha  /tmp/caddy.tar.gz" | sha512sum -c -; \
+    tar -C /usr/local/bin -xzf /tmp/caddy.tar.gz caddy; \
+    rm -f /tmp/caddy.tar.gz
+
 COPY patch-rfb.mjs /tmp/patch-rfb.mjs
 RUN node /tmp/patch-rfb.mjs
 
@@ -49,10 +61,11 @@ COPY ui/index.html /usr/share/novnc/index.html
 COPY package.json package-lock.json /app/
 RUN cd /app && npm ci --omit=dev --ignore-scripts
 COPY server.mjs /app/server.mjs
+COPY Caddyfile /app/Caddyfile
 COPY cdp-forward.mjs merge-preferences.mjs close-chrome.mjs events.mjs passkey.mjs cdp.mjs /app/
 COPY window-watch.sh chrome-install.sh /app/
 COPY stores /app/stores
 COPY s6-rc.d /etc/s6-overlay/s6-rc.d
-EXPOSE 9222 6080
+EXPOSE 9222 6080 6088
 
 ENTRYPOINT ["/init"]

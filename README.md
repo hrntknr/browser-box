@@ -13,9 +13,24 @@ watcher, userscript registry, autoclose settings):
 | 6080 | Viewer UI: noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode` | The only port published through the gateway (behind oauth2-proxy) |
 | 6082 | Control API: `/bb/userscripts`, `/bb/autoclose`, `/bb/passkey` | Cluster-internal only, like CDP (9222). Exposed on the Service but deliberately has no HTTPRoute |
 | 9222 | CDP forward to Chrome's own debugging port (9223) | Cluster-internal only |
+| 6088 | Caddy entrance: control API paths to 6082, everything else to the viewer on 6080 | Nothing points at it yet; the gateway and the forwards switch over in a follow-up |
 
 The control API has no authentication of its own; it relies on only
 being reachable from inside the cluster.
+
+## Entrance (6088)
+
+Caddy (`docker/Caddyfile`) fronts both HTTP listeners on one port
+and splits by path: the control API paths (`/bb/userscripts`,
+`/bb/autoclose`, `/bb/passkey`, `/bb/subscriptions`, `/bb/events`)
+are proxied to 6082 and everything else to the viewer on 6080,
+including the WebSocket upgrade towards websockify. The direct
+listeners keep working unchanged; pointing the gateway and the
+sshmitm forwards at 6088 is a follow-up.
+
+Authentication is not enabled. The Caddyfile carries a commented-out
+`forward_auth` block in the control API route showing where an auth
+delegate would hook in later.
 
 ## Endpoints
 
