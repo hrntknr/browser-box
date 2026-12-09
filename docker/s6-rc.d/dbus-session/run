@@ -1,0 +1,4 @@
+#!/command/with-contenv sh
+mkdir -p /run/dbus
+rm -f /run/dbus/session_bus_socket
+exec dbus-daemon --session --nofork --address=unix:path=/run/dbus/session_bus_socket
