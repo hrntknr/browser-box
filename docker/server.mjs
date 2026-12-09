@@ -13,7 +13,6 @@ import { CDP } from "./cdp.mjs";
 const WEB_ROOT = "/usr/share/novnc";
 const HTTP_HOST = process.env.NOVNC_BIND || "127.0.0.1";
 const HTTP_PORT = 6080;
-const CONTROL_PORT = 6082;
 const WS_PORT = 6081;
 const CDP_HTTP = "http://127.0.0.1:9223";
 
@@ -163,7 +162,6 @@ function saveState() {
 }
 
 const app = new Hono();
-const control = new Hono();
 
 app.get("/bb/pointer", (c) => new Promise((resolve) => {
   // Xvnc sends the cursor shape only after pointer motion in the viewer's own session
@@ -188,9 +186,9 @@ const scriptSummary = (s) => ({
   addedAt: s.addedAt,
 });
 
-control.get("/bb/userscripts", (c) => c.json(state.scripts.map(scriptSummary)));
+app.get("/bb/userscripts", (c) => c.json(state.scripts.map(scriptSummary)));
 
-control.get("/bb/userscripts/:id", (c) => {
+app.get("/bb/userscripts/:id", (c) => {
   const s = state.scripts.find((x) => x.id === c.req.param("id"));
   return s ? c.json({ ...scriptSummary(s), source: s.source })
            : c.json({ error: "not found" }, 404);
@@ -213,7 +211,7 @@ async function applyScriptsToAllTargets() {
   }
 }
 
-control.post("/bb/userscripts", async (c) => {
+app.post("/bb/userscripts", async (c) => {
   if ((c.req.header("content-type") || "").startsWith("multipart/form-data")) {
     const body = await c.req.parseBody({ all: true }).catch(() => null);
     const files = [];
@@ -253,7 +251,7 @@ control.post("/bb/userscripts", async (c) => {
   return c.json(scriptSummary(added.rec), added.created ? 201 : 200);
 });
 
-control.delete("/bb/userscripts/:id", async (c) => {
+app.delete("/bb/userscripts/:id", async (c) => {
   const id = c.req.param("id");
   const i = state.scripts.findIndex((x) => x.id === id);
   if (i === -1) return c.json({ error: "not found" }, 404);
@@ -285,9 +283,9 @@ function autocloseView() {
   };
 }
 
-control.get("/bb/autoclose", (c) => c.json(autocloseView()));
+app.get("/bb/autoclose", (c) => c.json(autocloseView()));
 
-control.post("/bb/autoclose", async (c) => {
+app.post("/bb/autoclose", async (c) => {
   let body;
   try {
     body = await c.req.json();
@@ -317,14 +315,14 @@ control.post("/bb/autoclose", async (c) => {
 
 // per-tab exclusion: an excluded tab is never closed by autoclose,
 // regardless of the global rule. The global rule itself stays in effect.
-control.get("/bb/autoclose/tabs", (c) => c.json({
+app.get("/bb/autoclose/tabs", (c) => c.json({
   tabs: Object.keys(state.autoclose.tabs).map((id) => {
     const t = targets.get(id);
     return { id, neverClose: true, url: t ? t.url || "" : "", title: t ? t.title || "" : "" };
   }),
 }));
 
-control.post("/bb/autoclose/tabs/:id", async (c) => {
+app.post("/bb/autoclose/tabs/:id", async (c) => {
   const id = c.req.param("id");
   const body = await c.req.json().catch(() => ({}));
   if (body && body.neverClose === false) delete state.autoclose.tabs[id];
@@ -334,7 +332,7 @@ control.post("/bb/autoclose/tabs/:id", async (c) => {
   return c.json({ id, neverClose: !!state.autoclose.tabs[id] });
 });
 
-control.delete("/bb/autoclose/tabs/:id", (c) => {
+app.delete("/bb/autoclose/tabs/:id", (c) => {
   const id = c.req.param("id");
   if (!(id in state.autoclose.tabs)) return c.json({ error: "not found" }, 404);
   delete state.autoclose.tabs[id];
@@ -343,7 +341,7 @@ control.delete("/bb/autoclose/tabs/:id", (c) => {
   return c.body(null, 204);
 });
 
-initEventWatcher({ state, saveState, control, log, cdpHttp: CDP_HTTP });
+initEventWatcher({ state, saveState, control: app, log, cdpHttp: CDP_HTTP });
 
 // iOS Safari reuses a cached rfb.js module without revalidating; a stale one must not survive a deploy
 const noStore = (_path, c) => c.header("Cache-Control", "no-store");
@@ -352,11 +350,6 @@ app.use(serveStatic({ root: WEB_ROOT, onFound: noStore }));
 const server = serve(
   { fetch: app.fetch, hostname: HTTP_HOST, port: HTTP_PORT },
   () => log(`http on ${HTTP_HOST}:${HTTP_PORT}, ws proxy -> 127.0.0.1:${WS_PORT}`));
-
-serve(
-  { fetch: control.fetch, hostname: HTTP_HOST, port: CONTROL_PORT },
-  () => log(`control api on ${HTTP_HOST}:${CONTROL_PORT}`));
-
 
 const IDLE_W = 1920, IDLE_H = 1080;
 const IDLE_GRACE_MS = 5000;
@@ -409,7 +402,7 @@ server.on("upgrade", (req, socket, head) => {
 
 const targets = new Map();
 
-const passkey = initPasskey({ control, log, targets });
+const passkey = initPasskey({ control: app, log, targets });
 
 async function applyEmulation(t, on) {
   if (t.applied === on) return;

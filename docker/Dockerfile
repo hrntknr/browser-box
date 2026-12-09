@@ -62,10 +62,10 @@ COPY package.json package-lock.json /app/
 RUN cd /app && npm ci --omit=dev --ignore-scripts
 COPY server.mjs /app/server.mjs
 COPY Caddyfile /app/Caddyfile
-COPY cdp-forward.mjs merge-preferences.mjs close-chrome.mjs events.mjs passkey.mjs cdp.mjs /app/
+COPY merge-preferences.mjs close-chrome.mjs events.mjs passkey.mjs cdp.mjs /app/
 COPY window-watch.sh chrome-install.sh /app/
 COPY stores /app/stores
 COPY s6-rc.d /etc/s6-overlay/s6-rc.d
-EXPOSE 9222 6080 6088
+EXPOSE 6080 6088
 
 ENTRYPOINT ["/init"]
