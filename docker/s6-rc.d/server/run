@@ -1,2 +1,2 @@
 #!/command/with-contenv sh
-exec node --experimental-websocket /app/server.mjs
+exec node --experimental-websocket /app/server/main.mjs

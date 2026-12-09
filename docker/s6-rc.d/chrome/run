@@ -1,4 +1,20 @@
 #!/command/with-contenv sh
+# Merge into Chrome's Preferences instead of replacing it (Chrome rewrites
+# the file itself on exit); a missing or broken file is rebuilt from an
+# empty object. This must never block Chrome from starting.
+prefs=/data/profile/Default/Preferences
+mkdir -p "${prefs%/*}"
+prefs_filter='(if type == "object" then . else {} end)
+  | .browser = (if (.browser | type) == "object" then .browser else {} end)
+  | .browser.custom_chrome_frame = false'
+if ! jq "$prefs_filter" "$prefs" > "$prefs.tmp" 2>/dev/null; then
+  jq -n "$prefs_filter" > "$prefs.tmp" 2>/dev/null || true
+fi
+if [ -s "$prefs.tmp" ]; then
+  mv "$prefs.tmp" "$prefs"
+else
+  rm -f "$prefs.tmp"
+fi
 GL_ARGS="--disable-gpu --enable-unsafe-swiftshader"
 gpu=0
 case "${GPU:-auto}" in
@@ -18,7 +34,15 @@ fi
 until [ -S /tmp/.X11-unix/X99 ]; do sleep 0.2; done
 shutdown() {
   trap - TERM INT
-  node --experimental-websocket /app/close-chrome.mjs 2>/dev/null || true
+  node --experimental-websocket --input-type=module -e '
+    const version = await (await fetch("http://127.0.0.1:9223/json/version")).json();
+    const ws = new WebSocket(version.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true });
+      ws.addEventListener("error", reject, { once: true });
+    });
+    ws.send(JSON.stringify({ id: 1, method: "Browser.close" }));
+  ' 2>/dev/null || true
   i=0
   while pgrep -x chrome >/dev/null 2>&1 && [ "$i" -lt 10 ]; do
     sleep 1

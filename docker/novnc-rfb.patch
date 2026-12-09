@@ -1,0 +1,37 @@
+Local changes to stock noVNC core/rfb.js, applied at image build time.
+
+1. Drop the view-only guard in _requestRemoteResize: stock noVNC refuses
+   SetDesktopSize while view-only; allow it so the resolution follows the
+   viewer even before handover.
+2. Floor the framebuffer width in _requestRemoteResize: Chrome windows
+   cannot go below 508px wide, so scale the height along to keep the
+   viewer's aspect ratio; window.BB_FORCE_SIZE pins an exact size instead.
+   Both values are set by the viewer page (ui/index.html).
+--- a/core/rfb.js
++++ b/core/rfb.js
+@@ -793,9 +793,6 @@
+         if (!this._resizeSession) {
+             return;
+         }
+-        if (this._viewOnly) {
+-            return;
+-        }
+         if (!this._supportsSetDesktopSize) {
+             return;
+         }
+@@ -815,6 +812,15 @@
+         this._resizeTimeout = null;
+ 
+         const size = this._screenSize();
++        const minW = window.BB_MIN_FB_WIDTH || 508;
++        if (size.w > 0 && size.w < minW) {
++            size.h = Math.round(size.h * minW / size.w);
++            size.w = minW;
++        }
++        if (window.BB_FORCE_SIZE) {
++            size.w = window.BB_FORCE_SIZE.w;
++            size.h = window.BB_FORCE_SIZE.h;
++        }
+ 
+         // Do we actually change anything?
+         if (size.w === this._fbWidth && size.h === this._fbHeight) {

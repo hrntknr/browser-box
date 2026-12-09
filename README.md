@@ -1,7 +1,7 @@
 # browser-box
 
 A resident Chrome in a container, driven over CDP and watched through a
-noVNC viewer. `docker/server.mjs` serves the viewer and a small HTTP API.
+noVNC viewer. `docker/server/` serves the viewer and a small HTTP API.
 
 ## Listeners
 
@@ -11,7 +11,7 @@ upstream that only Caddy talks to:
 | Port | What | Reach |
 | --- | --- | --- |
 | 6088 | Caddy entrance, split by path (see below) | The Service exposes only this port; reached directly or through sshmitm forwards |
-| 6080 | server.mjs: the viewer (noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode`) and the control API (`/bb/userscripts`, `/bb/autoclose`, `/bb/passkey`, `/bb/subscriptions`, `/bb/events`) on one listener | In-pod upstream for Caddy |
+| 6080 | the server (docker/server/): the viewer (noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode`) and the control API (`/bb/userscripts`, `/bb/autoclose`, `/bb/passkey`, `/bb/subscriptions`, `/bb/events`) on one listener | In-pod upstream for Caddy |
 | 9223 | Chrome's own debugging port (CDP) | In-pod upstream for Caddy, loopback only |
 
 The control API has no authentication of its own; it relies on only
@@ -23,7 +23,7 @@ Caddy (`docker/Caddyfile`) splits one port three ways by path:
 
 - CDP: `/json` and `/devtools` go to Chrome on 9223.
 - Control API: `/bb/userscripts`, `/bb/autoclose`, `/bb/passkey`,
-  `/bb/subscriptions`, `/bb/events` go to server.mjs on 6080.
+  `/bb/subscriptions`, `/bb/events` go to the server on 6080.
 - Everything else goes to the viewer on 6080, including the
   WebSocket upgrade towards websockify.
 
