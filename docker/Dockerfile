@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       tigervnc-standalone-server xfonts-base fluxbox novnc websockify x11-xserver-utils \
       wmctrl xdotool x11-utils \
       fonts-noto-cjk fonts-vlgothic fonts-ipafont \
-      xclip procps nodejs npm libvulkan1 vulkan-tools \
+      xclip procps nodejs npm libvulkan1 vulkan-tools jq patch \
     && sed -i 's/^# *ja_JP.UTF-8 UTF-8/ja_JP.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && ln -sf /usr/share/zoneinfo/Asia/Tokyo /etc/localtime \
@@ -47,8 +47,10 @@ RUN set -eu; \
     tar -C /usr/local/bin -xzf /tmp/caddy.tar.gz caddy; \
     rm -f /tmp/caddy.tar.gz
 
-COPY patch-rfb.mjs /tmp/patch-rfb.mjs
-RUN node /tmp/patch-rfb.mjs
+COPY novnc-rfb.patch /tmp/novnc-rfb.patch
+RUN patch --batch --fuzz=0 -p1 -d /usr/share/novnc < /tmp/novnc-rfb.patch \
+  && grep -q "window.BB_MIN_FB_WIDTH" /usr/share/novnc/core/rfb.js \
+  && grep -q "window.BB_FORCE_SIZE" /usr/share/novnc/core/rfb.js
 
 COPY profile-preferences.json /data/profile/Default/Preferences
 
@@ -60,11 +62,9 @@ RUN chmod 755 /usr/bin/fbsetbg
 COPY ui/index.html /usr/share/novnc/index.html
 COPY package.json package-lock.json /app/
 RUN cd /app && npm ci --omit=dev --ignore-scripts
-COPY server.mjs /app/server.mjs
+COPY server /app/server
 COPY Caddyfile /app/Caddyfile
-COPY merge-preferences.mjs close-chrome.mjs events.mjs passkey.mjs cdp.mjs /app/
 COPY window-watch.sh chrome-install.sh /app/
-COPY stores /app/stores
 COPY s6-rc.d /etc/s6-overlay/s6-rc.d
 EXPOSE 6080 6088
 

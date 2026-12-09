@@ -34,3 +34,18 @@ export class CDP {
     });
   }
 }
+
+export async function connectCDP(url) {
+  const ws = new WebSocket(url);
+  await new Promise((resolve, reject) => {
+    ws.addEventListener("open", resolve, { once: true });
+    ws.addEventListener("error", reject, { once: true });
+  });
+  return new CDP(ws);
+}
+
+export async function connectBrowser(cdpHttp) {
+  const res = await fetch(cdpHttp + "/json/version");
+  const version = await res.json();
+  return connectCDP(version.webSocketDebuggerUrl);
+}

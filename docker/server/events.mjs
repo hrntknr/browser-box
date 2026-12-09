@@ -1,17 +1,16 @@
 // CDP event subscriptions: a browser-level CDP connection auto-attaches to
 // every target and records events that match registered subscriptions.
-// Outer tooling (e.g. Muse hooks) polls the log with a cursor via the
-// control API instead of holding its own CDP connection.
+// Outer tooling polls the log with a cursor via the control API instead of
+// holding its own CDP connection.
 
 import { createHash } from "node:crypto";
-import { CDP } from "./cdp.mjs";
+import { connectBrowser } from "./cdp.mjs";
 
 const EVENT_LOG_MAX = 500;
 const PARAMS_MAX = 2000;
+const RETRY_MS = 5000;
 
-export function initEventWatcher({ state, saveState, control, log, cdpHttp }) {
-  if (!Array.isArray(state.subscriptions)) state.subscriptions = [];
-
+export function createEventWatcher({ state, cdpHttp, log }) {
   let seq = 0;
   const eventLog = [];
   const sessions = new Map();
@@ -160,28 +159,22 @@ export function initEventWatcher({ state, saveState, control, log, cdpHttp }) {
 
   async function connect() {
     try {
-      const r = await fetch(cdpHttp + "/json/version");
-      const v = await r.json();
-      const ws = new WebSocket(v.webSocketDebuggerUrl);
-      await new Promise((res, rej) => {
-        ws.addEventListener("open", res, { once: true });
-        ws.addEventListener("error", rej, { once: true });
-      });
-      client = new CDP(ws);
-      client.onEvent = onMessage;
-      ws.addEventListener("close", () => {
-        if (client && client.ws === ws) client = null;
+      const cdp = await connectBrowser(cdpHttp);
+      client = cdp;
+      cdp.onEvent = onMessage;
+      cdp.ws.addEventListener("close", () => {
+        if (client && client.ws === cdp.ws) client = null;
         sessions.clear();
         targetUrls.clear();
         log("cdp event watcher: browser connection closed, retrying");
-        setTimeout(() => connect().catch(() => {}), 5000);
+        setTimeout(() => connect().catch(() => {}), RETRY_MS);
       });
-      await client.send("Target.setAutoAttach",
+      await cdp.send("Target.setAutoAttach",
         { autoAttach: true, flatten: true, waitForDebuggerOnStart: false });
       log("cdp event watcher: connected");
     } catch (e) {
       log("cdp event watcher: connect failed:", e.message);
-      setTimeout(() => connect().catch(() => {}), 5000);
+      setTimeout(() => connect().catch(() => {}), RETRY_MS);
     }
   }
 
@@ -194,68 +187,72 @@ export function initEventWatcher({ state, saveState, control, log, cdpHttp }) {
     createdAt: s.createdAt,
   });
 
-  control.get("/bb/subscriptions", (c) => c.json(state.subscriptions.map(view)));
-
-  control.post("/bb/subscriptions", async (c) => {
-    let body;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "JSON body required" }, 400);
-    }
-    if (!body || typeof body.event !== "string" || !body.event)
-      return c.json({ error: "event is required" }, 400);
-    if (body.targetId != null && typeof body.targetId !== "string")
-      return c.json({ error: "targetId must be a string" }, 400);
-    if (body.urlPattern != null && typeof body.urlPattern !== "string")
-      return c.json({ error: "urlPattern must be a string" }, 400);
-    let filter = null;
-    if (body.filter != null) {
-      if (typeof body.filter !== "object"
-        || typeof body.filter.field !== "string" || !body.filter.field)
-        return c.json({ error: "filter.field is required" }, 400);
-      filter = { field: body.filter.field };
-      if (typeof body.filter.contains === "string") filter.contains = body.filter.contains;
-      if (typeof body.filter.regex === "string") filter.regex = body.filter.regex;
-    }
-    const sub = {
-      event: body.event,
-      targetId: body.targetId || null,
-      urlPattern: body.urlPattern || null,
-      filter,
-    };
-    sub.id = subId(sub);
-    const existing = state.subscriptions.find((x) => x.id === sub.id);
-    if (existing) return c.json(view(existing), 200);
-    sub.createdAt = new Date().toISOString();
-    state.subscriptions.push(sub);
-    saveState();
-    refreshDomains();
-    log("subscription added:", sub.event, sub.id);
-    return c.json(view(sub), 201);
-  });
-
-  control.delete("/bb/subscriptions/:id", (c) => {
-    const id = c.req.param("id");
-    const i = state.subscriptions.findIndex((x) => x.id === id);
-    if (i === -1) return c.json({ error: "not found" }, 404);
-    state.subscriptions.splice(i, 1);
-    saveState();
-    log("subscription removed:", id);
-    return c.body(null, 204);
-  });
-
-  control.get("/bb/events", (c) => {
-    const since = Number(c.req.query("since") || 0) || 0;
-    let limit = Number(c.req.query("limit") || 100) || 100;
-    limit = Math.max(1, Math.min(limit, EVENT_LOG_MAX));
-    const events = eventLog.filter((e) => e.seq > since).slice(0, limit);
-    return c.json({
-      events,
-      next: seq,
-      oldest: eventLog.length ? eventLog[0].seq : seq + 1,
-    });
-  });
-
   connect().catch(() => {});
+
+  return {
+    registerRoutes(app) {
+      app.get("/bb/subscriptions", (c) => c.json(state.subscriptions.map(view)));
+
+      app.post("/bb/subscriptions", async (c) => {
+        let body;
+        try {
+          body = await c.req.json();
+        } catch {
+          return c.json({ error: "JSON body required" }, 400);
+        }
+        if (!body || typeof body.event !== "string" || !body.event)
+          return c.json({ error: "event is required" }, 400);
+        if (body.targetId != null && typeof body.targetId !== "string")
+          return c.json({ error: "targetId must be a string" }, 400);
+        if (body.urlPattern != null && typeof body.urlPattern !== "string")
+          return c.json({ error: "urlPattern must be a string" }, 400);
+        let filter = null;
+        if (body.filter != null) {
+          if (typeof body.filter !== "object"
+            || typeof body.filter.field !== "string" || !body.filter.field)
+            return c.json({ error: "filter.field is required" }, 400);
+          filter = { field: body.filter.field };
+          if (typeof body.filter.contains === "string") filter.contains = body.filter.contains;
+          if (typeof body.filter.regex === "string") filter.regex = body.filter.regex;
+        }
+        const sub = {
+          event: body.event,
+          targetId: body.targetId || null,
+          urlPattern: body.urlPattern || null,
+          filter,
+        };
+        sub.id = subId(sub);
+        const existing = state.subscriptions.find((x) => x.id === sub.id);
+        if (existing) return c.json(view(existing), 200);
+        sub.createdAt = new Date().toISOString();
+        state.subscriptions.push(sub);
+        state.save();
+        refreshDomains();
+        log("subscription added:", sub.event, sub.id);
+        return c.json(view(sub), 201);
+      });
+
+      app.delete("/bb/subscriptions/:id", (c) => {
+        const id = c.req.param("id");
+        const i = state.subscriptions.findIndex((x) => x.id === id);
+        if (i === -1) return c.json({ error: "not found" }, 404);
+        state.subscriptions.splice(i, 1);
+        state.save();
+        log("subscription removed:", id);
+        return c.body(null, 204);
+      });
+
+      app.get("/bb/events", (c) => {
+        const since = Number(c.req.query("since") || 0) || 0;
+        let limit = Number(c.req.query("limit") || 100) || 100;
+        limit = Math.max(1, Math.min(limit, EVENT_LOG_MAX));
+        const events = eventLog.filter((e) => e.seq > since).slice(0, limit);
+        return c.json({
+          events,
+          next: seq,
+          oldest: eventLog.length ? eventLog[0].seq : seq + 1,
+        });
+      });
+    },
+  };
 }

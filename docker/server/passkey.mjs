@@ -21,7 +21,7 @@ const AUTHENTICATOR_OPTIONS = {
 
 const toB64 = (s) => Buffer.from(s, "base64url").toString("base64");
 
-export function initPasskey({ control, log, targets }) {
+export function createPasskey({ targets, log }) {
   const leases = new Map();
 
   function leaseView(lease) {
@@ -118,117 +118,116 @@ export function initPasskey({ control, log, targets }) {
     log("passkey lease ended:", lease.id);
   }
 
-  function onEvent(t, method, params) {
-    if (method !== "WebAuthn.credentialAsserted") return;
-    const got = params?.credential;
-    if (!got || typeof got.signCount !== "number") return;
-    for (const lease of leases.values()) {
-      if (!lease.applied.has(t)) continue;
-      if (got.credentialId !== toB64(lease.credential.credentialId)) continue;
-      log("passkey: assertion observed, signCount", got.signCount);
-      persistSignCount(lease, got.signCount).catch(() => {});
-    }
-  }
-
-  async function applyToTarget(t) {
-    for (const lease of leases.values()) {
-      try {
-        await applyToTargetForLease(lease, t);
-      } catch (e) {
-        log("passkey apply failed:", e.message);
-      }
-    }
-  }
-
-  function forgetTarget(t) {
-    for (const lease of leases.values()) lease.applied.delete(t);
-  }
-
-  control.post("/bb/passkey/checkout", async (c) => {
-    let body;
-    try {
-      body = await c.req.json();
-    } catch {
-      return c.json({ error: "JSON body required" }, 400);
-    }
-    if (!body || typeof body !== "object" || Array.isArray(body))
-      return c.json({ error: "JSON object body required" }, 400);
-    let store;
-    try {
-      store = createStore(body.store);
-    } catch (e) {
-      return c.json({ error: e.message }, 400);
-    }
-    let data;
-    try {
-      data = await store.get();
-    } catch (e) {
-      store.dispose?.();
-      return c.json({ error: `store get failed: ${e.message}` }, 502);
-    }
-    if (!data.credentials.length) {
-      store.dispose?.();
-      return c.json({ error: "store returned no credentials" }, 400);
-    }
-    const now = Date.now();
-    const holder = { store, refs: data.credentials.length };
-    const created = data.credentials.map((credential) => {
-      const lease = {
-        id: randomUUID(),
-        holder,
-        credential,
-        live: credential.signCount,
-        persisted: credential.signCount,
-        applied: new Map(),
-        storeError: null,
-        ended: false,
-        createdAt: now,
-        expiresAt: now + LEASE_TTL_MS,
-        timer: null,
-      };
-      lease.timer = setTimeout(() => {
-        endLease(lease).catch(() => {});
-      }, LEASE_TTL_MS);
-      lease.timer.unref?.();
-      leases.set(lease.id, lease);
-      return lease;
-    });
-    for (const lease of created)
-      for (const t of targets.values()) {
+  return {
+    async attach(t) {
+      for (const lease of leases.values()) {
         try {
           await applyToTargetForLease(lease, t);
         } catch (e) {
           log("passkey apply failed:", e.message);
         }
       }
-    log("passkey checkout:", store.type, created.length, "lease(s)");
-    const payload = created.map((lease) => ({
-      leaseId: lease.id,
-      credential: {
-        id: lease.credential.credentialId,
-        credentialId: lease.credential.credentialId,
-        rpId: lease.credential.rpId,
-        ...(lease.credential.userHandle
-          ? { userHandle: lease.credential.userHandle }
-          : {}),
-        signCount: lease.live,
-      },
-      expiresAt: new Date(lease.expiresAt).toISOString(),
-    }));
-    if (payload.length === 1) return c.json(payload[0], 201);
-    return c.json({ leases: payload }, 201);
-  });
+    },
+    detach(t) {
+      for (const lease of leases.values()) lease.applied.delete(t);
+    },
+    event(t, method, params) {
+      if (method !== "WebAuthn.credentialAsserted") return;
+      const got = params?.credential;
+      if (!got || typeof got.signCount !== "number") return;
+      for (const lease of leases.values()) {
+        if (!lease.applied.has(t)) continue;
+        if (got.credentialId !== toB64(lease.credential.credentialId)) continue;
+        log("passkey: assertion observed, signCount", got.signCount);
+        persistSignCount(lease, got.signCount).catch(() => {});
+      }
+    },
+    registerRoutes(app) {
+      app.post("/bb/passkey/checkout", async (c) => {
+        let body;
+        try {
+          body = await c.req.json();
+        } catch {
+          return c.json({ error: "JSON body required" }, 400);
+        }
+        if (!body || typeof body !== "object" || Array.isArray(body))
+          return c.json({ error: "JSON object body required" }, 400);
+        let store;
+        try {
+          store = createStore(body.store);
+        } catch (e) {
+          return c.json({ error: e.message }, 400);
+        }
+        let data;
+        try {
+          data = await store.get();
+        } catch (e) {
+          store.dispose?.();
+          return c.json({ error: `store get failed: ${e.message}` }, 502);
+        }
+        if (!data.credentials.length) {
+          store.dispose?.();
+          return c.json({ error: "store returned no credentials" }, 400);
+        }
+        const now = Date.now();
+        const holder = { store, refs: data.credentials.length };
+        const created = data.credentials.map((credential) => {
+          const lease = {
+            id: randomUUID(),
+            holder,
+            credential,
+            live: credential.signCount,
+            persisted: credential.signCount,
+            applied: new Map(),
+            storeError: null,
+            ended: false,
+            createdAt: now,
+            expiresAt: now + LEASE_TTL_MS,
+            timer: null,
+          };
+          lease.timer = setTimeout(() => {
+            endLease(lease).catch(() => {});
+          }, LEASE_TTL_MS);
+          lease.timer.unref?.();
+          leases.set(lease.id, lease);
+          return lease;
+        });
+        for (const lease of created)
+          for (const t of targets.values()) {
+            try {
+              await applyToTargetForLease(lease, t);
+            } catch (e) {
+              log("passkey apply failed:", e.message);
+            }
+          }
+        log("passkey checkout:", store.type, created.length, "lease(s)");
+        const payload = created.map((lease) => ({
+          leaseId: lease.id,
+          credential: {
+            id: lease.credential.credentialId,
+            credentialId: lease.credential.credentialId,
+            rpId: lease.credential.rpId,
+            ...(lease.credential.userHandle
+              ? { userHandle: lease.credential.userHandle }
+              : {}),
+            signCount: lease.live,
+          },
+          expiresAt: new Date(lease.expiresAt).toISOString(),
+        }));
+        if (payload.length === 1) return c.json(payload[0], 201);
+        return c.json({ leases: payload }, 201);
+      });
 
-  control.post("/bb/passkey/checkout/:leaseId/release", async (c) => {
-    const lease = leases.get(c.req.param("leaseId"));
-    if (!lease) return c.json({ error: "unknown lease" }, 404);
-    await endLease(lease);
-    return c.body(null, 204);
-  });
+      app.post("/bb/passkey/checkout/:leaseId/release", async (c) => {
+        const lease = leases.get(c.req.param("leaseId"));
+        if (!lease) return c.json({ error: "unknown lease" }, 404);
+        await endLease(lease);
+        return c.body(null, 204);
+      });
 
-  control.get("/bb/passkey", (c) =>
-    c.json({ leases: [...leases.values()].map(leaseView) }),
-  );
-
-  return { applyToTarget, forgetTarget, onEvent };
+      app.get("/bb/passkey", (c) =>
+        c.json({ leases: [...leases.values()].map(leaseView) }),
+      );
+    },
+  };
 }
