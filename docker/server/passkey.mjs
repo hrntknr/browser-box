@@ -6,7 +6,7 @@
 // live in memory only.
 
 import { randomUUID } from "node:crypto";
-import { createStore } from "./stores/registry.mjs";
+import { createSsmStore } from "./stores/ssm.mjs";
 
 const LEASE_TTL_MS = 15 * 60 * 1000;
 
@@ -154,7 +154,15 @@ export function createPasskey({ targets, log }) {
           return c.json({ error: "JSON object body required" }, 400);
         let store;
         try {
-          store = createStore(body.store);
+          if (
+            !body.store ||
+            typeof body.store !== "object" ||
+            Array.isArray(body.store)
+          )
+            throw new Error("store descriptor required");
+          if (body.store.type != null && body.store.type !== "ssm")
+            throw new Error(`unknown store type: ${body.store.type}`);
+          store = createSsmStore(body.store);
         } catch (e) {
           return c.json({ error: e.message }, 400);
         }

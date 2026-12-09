@@ -2,12 +2,15 @@ const FG_EXPR = "(() => { try { return document.visibilityState === \"visible\" 
 const SWEEP_MS = 15000;
 
 export function createAutoclose({ state, targets, cdpHttp, log }) {
+  const isPaused = (ac, now) =>
+    !!(ac.paused || (ac.pausedUntil && ac.pausedUntil > now));
+
   function view() {
     const ac = state.autoclose;
     const now = Date.now();
     return {
       idleMinutes: ac.idleMinutes,
-      paused: !!(ac.paused || (ac.pausedUntil && ac.pausedUntil > now)),
+      paused: isPaused(ac, now),
       pausedUntil: ac.pausedUntil ? new Date(ac.pausedUntil).toISOString() : null,
       tabs: [...targets.entries()].map(([id, t]) => ({
         id,
@@ -51,7 +54,7 @@ export function createAutoclose({ state, targets, cdpHttp, log }) {
       } catch {}
     }
     if (!ac.idleMinutes || ac.idleMinutes <= 0) return;
-    if (ac.paused || (ac.pausedUntil && ac.pausedUntil > now)) return;
+    if (isPaused(ac, now)) return;
     const pages = [...targets.entries()];
     if (pages.length <= 1) return;
     const stale = pages

@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       tigervnc-standalone-server xfonts-base fluxbox novnc websockify x11-xserver-utils \
       wmctrl xdotool x11-utils \
       fonts-noto-cjk fonts-vlgothic fonts-ipafont \
-      xclip procps nodejs npm libvulkan1 vulkan-tools jq patch \
+      xclip procps nodejs npm jq patch \
     && sed -i 's/^# *ja_JP.UTF-8 UTF-8/ja_JP.UTF-8 UTF-8/' /etc/locale.gen \
     && locale-gen \
     && ln -sf /usr/share/zoneinfo/Asia/Tokyo /etc/localtime \
@@ -64,7 +64,7 @@ COPY package.json package-lock.json /app/
 RUN cd /app && npm ci --omit=dev --ignore-scripts
 COPY server /app/server
 COPY Caddyfile /app/Caddyfile
-COPY window-watch.sh chrome-install.sh /app/
+COPY window-watch.sh /app/
 COPY s6-rc.d /etc/s6-overlay/s6-rc.d
 EXPOSE 6080 6088
 

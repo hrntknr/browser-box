@@ -24,9 +24,8 @@
 		}
 	}
 
-	# Control API (6080): userscripts, autoclose, passkey,
-	# subscriptions, events.
-	@control path /bb/userscripts /bb/userscripts/* /bb/autoclose /bb/autoclose/* /bb/passkey /bb/passkey/* /bb/subscriptions /bb/subscriptions/* /bb/events /bb/events/*
+	# Control API (6080): userscripts, autoclose, passkey.
+	@control path /bb/userscripts /bb/userscripts/* /bb/autoclose /bb/autoclose/* /bb/passkey /bb/passkey/*
 	handle @control {
 		# Auth is not enabled yet. To delegate authentication
 		# later, uncomment and point this at the auth service:

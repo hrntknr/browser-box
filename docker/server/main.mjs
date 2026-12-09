@@ -9,7 +9,6 @@ import {
   WEBSOCKIFY_PORT,
 } from "./config.mjs";
 import { createEmulation } from "./emulation.mjs";
-import { createEventWatcher } from "./events.mjs";
 import { log } from "./log.mjs";
 import { createPasskey } from "./passkey.mjs";
 import { createRelay } from "./relay.mjs";
@@ -23,12 +22,11 @@ const targets = new Map();
 const emulation = createEmulation({ targets, log });
 const userscripts = createUserscripts({ state, targets, log });
 const autoclose = createAutoclose({ state, targets, cdpHttp: CDP_HTTP, log });
-const events = createEventWatcher({ state, cdpHttp: CDP_HTTP, log });
 const passkey = createPasskey({ targets, log });
 
 const app = createApp({
   emulation,
-  features: [userscripts, autoclose, events, passkey],
+  features: [userscripts, autoclose, passkey],
 });
 
 const server = serve(

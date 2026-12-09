@@ -44,8 +44,3 @@ export async function connectCDP(url) {
   return new CDP(ws);
 }
 
-export async function connectBrowser(cdpHttp) {
-  const res = await fetch(cdpHttp + "/json/version");
-  const version = await res.json();
-  return connectCDP(version.webSocketDebuggerUrl);
-}
