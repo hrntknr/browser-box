@@ -27,9 +27,4 @@ set (the sandbox VM route) and connects directly otherwise.
 
 - bb-tunnel.sh — start the sshmitm forward to the control API.
 - bb-api.sh — CLI for the control API: autoclose (minutes / pause /
-  suspend / resume, per-tab keep), userscripts, CDP event
-  subscriptions and the event log.
-- hooks/cdp-events.sh — hook template that follows the CDP event log
-  and wakes a worker when new events arrive. Copy it to
-  ~/hooks/scripts/, edit the config block, register it with the
-  hooks tool. bb-tunnel.sh must be running on that machine.
+  suspend / resume, per-tab keep) and userscripts.

@@ -11,7 +11,7 @@ upstream that only Caddy talks to:
 | Port | What | Reach |
 | --- | --- | --- |
 | 6088 | Caddy entrance, split by path (see below) | The Service exposes only this port; reached directly or through sshmitm forwards |
-| 6080 | the server (docker/server/): the viewer (noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode`) and the control API (`/bb/userscripts`, `/bb/autoclose`, `/bb/passkey`, `/bb/subscriptions`, `/bb/events`) on one listener | In-pod upstream for Caddy |
+| 6080 | the server (docker/server/): the viewer (noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode`) and the control API (`/bb/userscripts`, `/bb/autoclose`, `/bb/passkey`) on one listener | In-pod upstream for Caddy |
 | 9223 | Chrome's own debugging port (CDP) | In-pod upstream for Caddy, loopback only |
 
 The control API has no authentication of its own; it relies on only
@@ -22,8 +22,8 @@ being reachable from inside the cluster.
 Caddy (`docker/Caddyfile`) splits one port three ways by path:
 
 - CDP: `/json` and `/devtools` go to Chrome on 9223.
-- Control API: `/bb/userscripts`, `/bb/autoclose`, `/bb/passkey`,
-  `/bb/subscriptions`, `/bb/events` go to the server on 6080.
+- Control API: `/bb/userscripts`, `/bb/autoclose`, `/bb/passkey` go
+  to the server on 6080.
 - Everything else goes to the viewer on 6080, including the
   WebSocket upgrade towards websockify.
 
@@ -107,20 +107,16 @@ only and are never written to the state file.
   `credential` is metadata only - `{"id", "credentialId", "rpId",
   "userHandle"?, "signCount"}`; no response carries key material.
   A lease expires after 15 minutes; expiry removes the
-  authenticator, as does a release. Two store types exist:
-  - `ssm`: `ref` is `{"parameter", "region"}` and `auth` is a set of
-    temporary AWS credentials (`{"accessKeyId", "secretAccessKey",
-    "sessionToken"}`), passed explicitly to the SSM client; no
-    ambient AWS credentials of the box are used. The parameter value
-    is the credential JSON (a single credential, an array, or
-    `{"credentials": [...]}`), in the auto-erp format with base64url
-    values and the PKCS8 key.
-  - `inline`: `ref` is the credential JSON itself, in the same
-    shapes; no `auth`.
+  authenticator, as does a release. The store is a single SSM
+  parameter: `ref` is `{"parameter", "region"}` and `auth` is a set
+  of temporary AWS credentials (`{"accessKeyId", "secretAccessKey",
+  "sessionToken"}`), passed explicitly to the SSM client; no
+  ambient AWS credentials of the box are used. The parameter value
+  is the credential JSON (a single credential, an array, or
+  `{"credentials": [...]}`), in the auto-erp format with base64url
+  values and the PKCS8 key.
 
-  Store inputs accept `id` in place of `credentialId`. Adding a
-  store type is a matter of adding one module under
-  `docker/stores/`.
+  Store inputs accept `id` in place of `credentialId`.
 - `POST /bb/passkey/checkout/:leaseId/release` — close a lease and
   remove its authenticator. Returns 204, or 404 when the lease is
   unknown. The counter does not depend on the release.

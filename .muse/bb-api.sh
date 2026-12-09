@@ -20,13 +20,6 @@
 #   bb-api.sh scripts get <id>           show one userscript with its source
 #   bb-api.sh scripts add <file>         register a userscript from a file
 #   bb-api.sh scripts del <id>           remove a userscript
-#   bb-api.sh subs                       list CDP event subscriptions
-#   bb-api.sh subs add '<json>'          register a subscription, e.g.
-#                                        {"event":"Page.frameNavigated","urlPattern":"example.com"}
-#                                        {"event":"Target.targetDestroyed","targetId":"<tab id>"}
-#                                        {"event":"Network.responseReceived","filter":{"field":"response.url","contains":"/api/"}}
-#   bb-api.sh subs del <id>              remove a subscription
-#   bb-api.sh events [since] [limit]     read the CDP event log (cursor = seq)
 set -euo pipefail
 
 API="${BB_API_URL:-http://localhost:16082}"
@@ -90,27 +83,8 @@ case "$cmd" in
       *) echo "unknown scripts subcommand: $2" >&2; exit 2 ;;
     esac
     ;;
-  subs)
-    case "${2:-}" in
-      add)
-        [ -n "${3:-}" ] || { echo "usage: bb-api.sh subs add '<json>'" >&2; exit 2; }
-        post_json /bb/subscriptions "$3"
-        ;;
-      del)
-        [ -n "${3:-}" ] || { echo "usage: bb-api.sh subs del <id>" >&2; exit 2; }
-        del "/bb/subscriptions/$3"
-        ;;
-      "")
-        get /bb/subscriptions
-        ;;
-      *) echo "unknown subs subcommand: $2" >&2; exit 2 ;;
-    esac
-    ;;
-  events)
-    get "/bb/events?since=${2:-0}&limit=${3:-100}"
-    ;;
   *)
-    echo "usage: bb-api.sh {tabs|autoclose|keeps|keep|unkeep|scripts|subs|events} ..." >&2
+    echo "usage: bb-api.sh {tabs|autoclose|keeps|keep|unkeep|scripts} ..." >&2
     exit 2
     ;;
 esac
