@@ -1,0 +1,2 @@
+#!/command/with-contenv sh
+exec caddy run --config /app/Caddyfile --adapter caddyfile
