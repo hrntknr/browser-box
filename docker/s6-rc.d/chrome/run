@@ -15,7 +15,6 @@ if [ "$gpu" = 1 ]; then
   echo "[gpu] $(nvidia-smi -L 2>/dev/null || true)"
   GL_ARGS="--use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --ignore-gpu-blocklist --enable-unsafe-webgpu"
 fi
-export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/dbus/session_bus_socket"
 until [ -S /tmp/.X11-unix/X99 ]; do sleep 0.2; done
 shutdown() {
   trap - TERM INT
