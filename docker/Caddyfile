@@ -3,14 +3,28 @@
 	auto_https off
 }
 
-# Single HTTP entrance for the box. The control API paths go to
-# server.mjs on 6082, everything else to the viewer on 6080.
+# Single HTTP entrance for the box, split by path: CDP to
+# Chrome on 9223, the control API and the viewer to server.mjs
+# on 6080. The Host header is passed through untouched; Chrome
+# builds the webSocketDebuggerUrl from it, so rewriting it
+# would break CDP clients.
 :6088 {
 	log {
 		output stdout
 	}
 
-	# Control API (6082): userscripts, autoclose, passkey,
+	# CDP (9223): discovery under /json, WebSocket endpoints
+	# under /devtools.
+	@cdp path /json /json/* /devtools /devtools/*
+	handle @cdp {
+		reverse_proxy 127.0.0.1:9223 {
+			transport http {
+				dial_timeout 10s
+			}
+		}
+	}
+
+	# Control API (6080): userscripts, autoclose, passkey,
 	# subscriptions, events.
 	@control path /bb/userscripts /bb/userscripts/* /bb/autoclose /bb/autoclose/* /bb/passkey /bb/passkey/* /bb/subscriptions /bb/subscriptions/* /bb/events /bb/events/*
 	handle @control {
@@ -20,7 +34,7 @@
 		#	uri /verify
 		#	copy_headers Remote-User Remote-Groups
 		# }
-		reverse_proxy 127.0.0.1:6082 {
+		reverse_proxy 127.0.0.1:6080 {
 			transport http {
 				dial_timeout 10s
 			}

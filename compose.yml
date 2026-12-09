@@ -8,7 +8,7 @@ services:
       - ./docker/ui/index.html:/usr/share/novnc/index.html:ro
     shm_size: 1gb
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:9222/json/version >/dev/null && curl -sf http://127.0.0.1:6080/vnc.html >/dev/null"]
+      test: ["CMD-SHELL", "curl -sf http://127.0.0.1:6088/json/version >/dev/null && curl -sf http://127.0.0.1:6080/vnc.html >/dev/null"]
       interval: 30s
       timeout: 3s
       retries: 3

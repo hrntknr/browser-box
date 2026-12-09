@@ -5,28 +5,34 @@ noVNC viewer. `docker/server.mjs` serves the viewer and a small HTTP API.
 
 ## Listeners
 
-One process runs two HTTP listeners that share the same state (target
-watcher, userscript registry, autoclose settings):
+Caddy on 6088 is the only entrance. Everything else is an in-pod
+upstream that only Caddy talks to:
 
-| Port | App | Reach |
+| Port | What | Reach |
 | --- | --- | --- |
-| 6080 | Viewer UI: noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode` | The only port published through the gateway (behind oauth2-proxy) |
-| 6082 | Control API: `/bb/userscripts`, `/bb/autoclose`, `/bb/passkey` | Cluster-internal only, like CDP (9222). Exposed on the Service but deliberately has no HTTPRoute |
-| 9222 | CDP forward to Chrome's own debugging port (9223) | Cluster-internal only |
-| 6088 | Caddy entrance: control API paths to 6082, everything else to the viewer on 6080 | Nothing points at it yet; the gateway and the forwards switch over in a follow-up |
+| 6088 | Caddy entrance, split by path (see below) | The Service exposes only this port; reached directly or through sshmitm forwards |
+| 6080 | server.mjs: the viewer (noVNC static files, `GET /bb/pointer`, `GET/POST /bb/mode`) and the control API (`/bb/userscripts`, `/bb/autoclose`, `/bb/passkey`, `/bb/subscriptions`, `/bb/events`) on one listener | In-pod upstream for Caddy |
+| 9223 | Chrome's own debugging port (CDP) | In-pod upstream for Caddy, loopback only |
 
 The control API has no authentication of its own; it relies on only
 being reachable from inside the cluster.
 
 ## Entrance (6088)
 
-Caddy (`docker/Caddyfile`) fronts both HTTP listeners on one port
-and splits by path: the control API paths (`/bb/userscripts`,
-`/bb/autoclose`, `/bb/passkey`, `/bb/subscriptions`, `/bb/events`)
-are proxied to 6082 and everything else to the viewer on 6080,
-including the WebSocket upgrade towards websockify. The direct
-listeners keep working unchanged; pointing the gateway and the
-sshmitm forwards at 6088 is a follow-up.
+Caddy (`docker/Caddyfile`) splits one port three ways by path:
+
+- CDP: `/json` and `/devtools` go to Chrome on 9223.
+- Control API: `/bb/userscripts`, `/bb/autoclose`, `/bb/passkey`,
+  `/bb/subscriptions`, `/bb/events` go to server.mjs on 6080.
+- Everything else goes to the viewer on 6080, including the
+  WebSocket upgrade towards websockify.
+
+A new control API route must also be added to the `@control`
+matcher in the Caddyfile, or it falls through to the viewer route.
+For CDP the Host header is passed through untouched: Chrome builds
+the `webSocketDebuggerUrl` it returns from the request Host, so a
+client coming through a forward to 127.0.0.1 gets a URL that points
+back at its own forward.
 
 Authentication is not enabled. The Caddyfile carries a commented-out
 `forward_auth` block in the control API route showing where an auth
@@ -42,7 +48,7 @@ delegate would hook in later.
 - `POST /bb/mode` — body text `touch` enables touch emulation on every
   tab, anything else switches back to `cursor`. Returns 204.
 
-### Userscripts (6082)
+### Userscripts
 
 - `GET /bb/userscripts` — array of registered scripts:
   `{id, name, version, description, runAt, match, include, exclude, addedAt}`.
@@ -84,7 +90,7 @@ Userscript semantics follow the usual userscript rules:
   whatever an already-executed copy changed in a loaded page stays
   until that page reloads.
 
-### Passkey (6082)
+### Passkey
 
 On checkout the box installs the credential in a CDP virtual
 authenticator on its own per-target CDP sessions, so a page driven
@@ -124,7 +130,7 @@ only and are never written to the state file.
   "checkedOutAt", "expiresAt", "expired"}]}`. `signCount` is the
   latest counter the box has observed.
 
-### Autoclose (6082)
+### Autoclose
 
 - `GET /bb/autoclose` — `{"idleMinutes", "paused", "pausedUntil",
   "tabs": [{"id", "url", "title", "foreground", "lastForegroundAt",

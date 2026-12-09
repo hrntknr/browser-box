@@ -5,7 +5,7 @@ description: Drive the long-running resident Chrome via the browser-box MCP tool
 
 # browser-box
 
-A resident Chrome runs at the `BOX_CDP` endpoint (default `http://127.0.0.1:9222`). If `curl -s http://127.0.0.1:9222/json/version` fails, the box is down; tell the user just that.
+A resident Chrome runs at the `BOX_CDP` endpoint (default `http://127.0.0.1:6088`). If `curl -s http://127.0.0.1:6088/json/version` fails, the box is down; tell the user just that.
 http://localhost:6080/ mirrors the Chrome screen read-only; the user gets control after pressing the handover button (操作を引き継ぐ). Point them there to watch or take over.
 
 ## OpenCode browse
@@ -28,7 +28,7 @@ The resident profile never cleans up tabs for you: `browser_close` and script ex
 ```js
 import { chromium } from "playwright";
 
-const browser = await chromium.connectOverCDP(process.env.BOX_CDP ?? "http://127.0.0.1:9222");
+const browser = await chromium.connectOverCDP(process.env.BOX_CDP ?? "http://127.0.0.1:6088");
 const context = browser.contexts()[0];   // resident profile: logins persist
 const keep = new Set(context.pages());   // tabs that aren't ours
 try {

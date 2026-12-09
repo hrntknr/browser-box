@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # bb-tunnel.sh - open the SSH forward to the browser-box control API.
 #
-# The control API (port 6082) is cluster-internal. The standard route in
+# The control API is cluster-internal, behind the Caddy entrance
+# on port 6088. The standard route in
 # is sshmitm (10.8.1.5:2222), which splice-forwards to browser-box for
 # clients holding the authorized SSH key. This script starts the forward
-#   127.0.0.1:16082 -> browser-box.browser-box.svc.cluster.local:6082
+#   127.0.0.1:16082 -> browser-box.browser-box.svc.cluster.local:6088
 # if it is not already up, and leaves it running in the background.
 #
 # Env:
@@ -19,7 +20,7 @@ set -euo pipefail
 PORT="${BB_LOCAL_PORT:-16082}"
 DEST="${BB_SSHMITM:-muse@10.8.1.5}"
 KEY="${BB_SSH_KEY:-$HOME/.ssh/id_ed25519}"
-TARGET="browser-box.browser-box.svc.cluster.local:6082"
+TARGET="browser-box.browser-box.svc.cluster.local:6088"
 STATE_DIR="$HOME/.cache/bb-tunnel"
 mkdir -p "$STATE_DIR"
 

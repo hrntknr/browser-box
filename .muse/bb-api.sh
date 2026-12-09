@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# bb-api.sh - talk to the browser-box control API (port 6082) over HTTP.
+# bb-api.sh - talk to the browser-box control API (port 6088, the Caddy entrance) over HTTP.
 #
 # The control API is cluster-internal. The standard route is the sshmitm
 # SSH forward (see bb-tunnel.sh): run bb-tunnel.sh first, then this CLI
 # talks to the forwarded port on localhost. BB_API_URL overrides the
 # base URL for other setups, e.g.
-#   BB_API_URL=http://browser-box:6082   (inside the cluster / compose network)
+#   BB_API_URL=http://browser-box:6088   (inside the cluster / compose network)
 #
 # Usage:
 #   bb-api.sh tabs                       autoclose view (tab ids, urls, neverClose)
