@@ -8,7 +8,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     S6_KILL_GRACETIME=5000
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates curl gnupg locales dbus dbus-x11 xz-utils \
+      ca-certificates curl gnupg locales xz-utils \
       tigervnc-standalone-server xfonts-base fluxbox novnc websockify x11-xserver-utils \
       wmctrl xdotool x11-utils \
       fonts-noto-cjk fonts-vlgothic fonts-ipafont \
