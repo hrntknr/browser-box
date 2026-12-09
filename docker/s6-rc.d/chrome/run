@@ -1,0 +1,39 @@
+#!/command/with-contenv sh
+GL_ARGS="--disable-gpu --enable-unsafe-swiftshader"
+gpu=0
+case "${GPU:-auto}" in
+  1) gpu=1 ;;
+  auto)
+    if command -v nvidia-smi >/dev/null 2>&1 && nvidia-smi -L >/dev/null 2>&1; then
+      gpu=1
+    fi
+    ;;
+  0) ;;
+  *) echo "GPU must be 0, 1 or auto" >&2; exit 1 ;;
+esac
+if [ "$gpu" = 1 ]; then
+  echo "[gpu] $(nvidia-smi -L 2>/dev/null || true)"
+  GL_ARGS="--use-angle=vulkan --enable-features=Vulkan --disable-vulkan-surface --ignore-gpu-blocklist --enable-unsafe-webgpu"
+fi
+export DBUS_SESSION_BUS_ADDRESS="unix:path=/run/dbus/session_bus_socket"
+until [ -S /tmp/.X11-unix/X99 ]; do sleep 0.2; done
+shutdown() {
+  trap - TERM INT
+  node --experimental-websocket /app/close-chrome.mjs 2>/dev/null || true
+  i=0
+  while pgrep -x chrome >/dev/null 2>&1 && [ "$i" -lt 10 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  pkill -TERM -x chrome 2>/dev/null || true
+  i=0
+  while pgrep -x chrome >/dev/null 2>&1 && [ "$i" -lt 5 ]; do
+    sleep 1
+    i=$((i + 1))
+  done
+  exit 0
+}
+trap shutdown TERM INT
+rm -f /data/profile/Singleton*
+google-chrome-stable --user-data-dir=/data/profile --remote-debugging-port=9223 --no-first-run --no-default-browser-check --no-sandbox --test-type --hide-crash-restore-bubble --start-maximized $GL_ARGS about:blank &
+wait $!

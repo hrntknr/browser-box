@@ -1,0 +1,2 @@
+#!/command/with-contenv sh
+exec websockify 127.0.0.1:6081 localhost:5900

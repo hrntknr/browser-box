@@ -1,0 +1,3 @@
+#!/command/with-contenv sh
+rm -f /tmp/.X99-lock
+exec Xvnc "$DISPLAY" -geometry 1920x1080 -depth 24 -rfbport 5900 -nolisten tcp -localhost -SecurityTypes None -AlwaysShared
